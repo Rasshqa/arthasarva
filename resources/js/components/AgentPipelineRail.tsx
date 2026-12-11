@@ -37,7 +37,17 @@ export function AgentPipelineRail({ runDetail, pendingCount, onJumpToApprovals }
                     <h2 className="font-display text-base font-bold text-(--ink)">ReconcilePeriodV1</h2>
                 </div>
 
-                <span className="border-2 border-(--border-strong) bg-(--slab-bg) px-2.5 py-0.5 font-mono text-xs font-bold text-(--slab-ink)">
+                <span
+                    className={`border-2 px-2.5 py-0.5 font-mono text-xs font-bold ${
+                        runDetail?.run.status === 'COMPLETED'
+                            ? 'pixel-tile-income'
+                            : runDetail?.run.status === 'FAILED'
+                              ? 'pixel-tile-expenses'
+                              : runDetail?.run.status === 'AWAITING_HUMAN'
+                                ? 'pixel-tile-assets'
+                                : 'pixel-tile-savings'
+                    }`}
+                >
                     {runDetail?.run.status ?? 'SIAP DIJALANKAN'}
                 </span>
             </div>
@@ -68,7 +78,9 @@ export function AgentPipelineRail({ runDetail, pendingCount, onJumpToApprovals }
                                     <span
                                         className={`flex h-6 w-6 shrink-0 items-center justify-center border font-mono text-[11px] font-bold ${
                                             recorded
-                                                ? 'border-(--border-strong) bg-(--slab-bg) text-(--slab-ink)'
+                                                ? recorded.status === 'ERROR'
+                                                    ? 'pixel-tile-expenses'
+                                                    : 'pixel-tile-income'
                                                 : 'border-(--border-ui) bg-(--surface-alt) text-(--muted)'
                                         }`}
                                     >
@@ -84,7 +96,13 @@ export function AgentPipelineRail({ runDetail, pendingCount, onJumpToApprovals }
                                     {recorded ? (
                                         <>
                                             <span className="text-(--muted)">{recorded.latencyMs} ms</span>
-                                            <span className="inline-flex items-center gap-1 border border-(--border-strong) px-1.5 py-0.5 font-bold text-(--ink)">
+                                            <span
+                                                className={`inline-flex items-center gap-1 border px-1.5 py-0.5 font-bold ${
+                                                    recorded.status === 'OK'
+                                                        ? 'pixel-tile-income'
+                                                        : 'pixel-tile-expenses'
+                                                }`}
+                                            >
                                                 {recorded.status === 'OK' ? (
                                                     <PixelCheckIcon className="h-3 w-3" />
                                                 ) : (
@@ -128,11 +146,7 @@ export function AgentPipelineRail({ runDetail, pendingCount, onJumpToApprovals }
             )}
 
             {runDetail?.run.status === 'AWAITING_HUMAN' && (
-                <button
-                    type="button"
-                    onClick={onJumpToApprovals}
-                    className="pixel-btn pixel-btn-primary w-full text-xs"
-                >
+                <button type="button" onClick={onJumpToApprovals} className="pixel-btn pixel-btn-assets w-full text-xs">
                     Tinjau {pendingCount} Proposal di Antrean HITL
                 </button>
             )}

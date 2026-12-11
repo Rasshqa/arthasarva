@@ -79,13 +79,21 @@ export function SakEmkmReports({
             <div className="pixel-panel-strong flex flex-col justify-between gap-4 p-5 md:flex-row md:items-center">
                 <div className="flex flex-col gap-2">
                     <div className="flex flex-wrap items-center gap-2">
-                        <span className="border-2 border-(--border-strong) bg-(--slab-bg) px-2.5 py-0.5 font-mono text-xs font-bold text-(--slab-ink)">
+                        <span className="pixel-tile-savings border-2 px-2.5 py-0.5 font-mono text-xs font-bold">
                             PERIODE {period.periodCode}
                         </span>
-                        <span className="border border-(--border-ui) px-2.5 py-0.5 font-mono text-xs font-bold text-(--ink)">
+                        <span
+                            className={`border px-2.5 py-0.5 font-mono text-xs font-bold ${
+                                period.status === 'CLOSED' ? 'pixel-tile-assets' : 'pixel-tile-income'
+                            }`}
+                        >
                             STATUS: {period.status}
                         </span>
-                        <span className="border border-(--border-ui) px-2.5 py-0.5 font-mono text-xs text-(--ink)">
+                        <span
+                            className={`border px-2.5 py-0.5 font-mono text-xs font-bold ${
+                                report.isBalanced ? 'pixel-tile-income' : 'pixel-tile-expenses'
+                            }`}
+                        >
                             {report.isBalanced ? 'NERACA SEIMBANG' : 'NERACA BELUM SEIMBANG'}
                         </span>
                     </div>
@@ -120,7 +128,11 @@ export function SakEmkmReports({
                     PERSAMAAN DASAR AKUNTANSI: ASET ({formatIdr(report.balanceSheet.totalAssetsIdr)}) == LIABILITAS +
                     EKUITAS ({formatIdr(report.balanceSheet.totalLiabilitiesAndEquityIdr)})
                 </span>
-                <span className="border-2 border-(--border-strong) bg-(--slab-bg) px-2.5 py-1 font-mono text-xs font-bold text-(--slab-ink)">
+                <span
+                    className={`border-2 px-2.5 py-1 font-mono text-xs font-bold ${
+                        report.isBalanced ? 'pixel-tile-income' : 'pixel-tile-expenses'
+                    }`}
+                >
                     {report.isBalanced ? 'SEIMBANG (0 SELISIH)' : 'SELISIH TERDETEKSI'}
                 </span>
             </div>
@@ -135,7 +147,9 @@ export function SakEmkmReports({
 
                     <div className="mt-4 flex flex-col gap-4">
                         <div>
-                            <div className="mb-1.5 font-mono text-xs font-bold text-(--muted)">PENDAPATAN</div>
+                            <div className="mb-1.5 inline-block pixel-tile-income border px-2 py-0.5 font-mono text-xs font-bold">
+                                PENDAPATAN (INCOME)
+                            </div>
                             {report.incomeStatement.revenues.length === 0 ? (
                                 <p className="font-mono text-xs text-(--muted)">Belum ada pendapatan dibukukan.</p>
                             ) : (
@@ -156,7 +170,9 @@ export function SakEmkmReports({
                         </div>
 
                         <div>
-                            <div className="mb-1.5 font-mono text-xs font-bold text-(--muted)">BEBAN USAHA</div>
+                            <div className="mb-1.5 inline-block pixel-tile-expenses border px-2 py-0.5 font-mono text-xs font-bold">
+                                BEBAN USAHA (EXPENSES)
+                            </div>
                             {report.incomeStatement.expenses.length === 0 ? (
                                 <p className="font-mono text-xs text-(--muted)">Belum ada beban dibukukan.</p>
                             ) : (
@@ -191,7 +207,9 @@ export function SakEmkmReports({
 
                     <div className="mt-4 flex flex-col gap-4">
                         <div>
-                            <div className="mb-1.5 font-mono text-xs font-bold text-(--muted)">ASET</div>
+                            <div className="mb-1.5 inline-block pixel-tile-assets border px-2 py-0.5 font-mono text-xs font-bold">
+                                ASET (ASSETS)
+                            </div>
                             {report.balanceSheet.assets.map((row) => (
                                 <div
                                     key={row.code}
@@ -212,8 +230,8 @@ export function SakEmkmReports({
                         </div>
 
                         <div>
-                            <div className="mb-1.5 font-mono text-xs font-bold text-(--muted)">
-                                LIABILITAS & EKUITAS
+                            <div className="mb-1.5 inline-block pixel-tile-savings border px-2 py-0.5 font-mono text-xs font-bold">
+                                LIABILITAS & EKUITAS (SAVINGS & MODAL)
                             </div>
                             {report.balanceSheet.liabilities.map((row) => (
                                 <div
@@ -357,7 +375,7 @@ export function SakEmkmReports({
                                     await onClosePeriod(period.id);
                                     setShowCloseModal(false);
                                 }}
-                                className="pixel-btn pixel-btn-primary"
+                                className="pixel-btn pixel-btn-income"
                             >
                                 <PixelCheckIcon className="h-4 w-4" />
                                 {closing ? 'Mengunci...' : 'Setujui & Kunci Tutup Buku'}

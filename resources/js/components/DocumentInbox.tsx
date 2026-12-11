@@ -59,9 +59,9 @@ function DocumentThumbnail({
 
     if (docType === 'BANK_CSV' || docType === 'BANK_XLSX') {
         return (
-            <div className="flex h-20 w-20 shrink-0 flex-col items-center justify-center border-2 border-(--border-ui) bg-(--bg) font-mono text-xs font-bold text-(--ink)">
+            <div className="pixel-tile-savings flex h-20 w-20 shrink-0 flex-col items-center justify-center border-2 font-mono text-xs font-bold">
                 <span>CSV</span>
-                <span className="text-[10px] text-(--muted)">MUTASI</span>
+                <span className="text-[10px]">MUTASI</span>
             </div>
         );
     }
@@ -190,7 +190,15 @@ export function DocumentInbox({
                                         <span className="border border-(--border-ui) bg-(--bg) px-2 py-0.5 font-mono text-[11px] font-semibold text-(--ink)">
                                             {doc.docType}
                                         </span>
-                                        <span className="border border-(--border-subtle) px-2 py-0.5 font-mono text-[11px] font-bold text-(--ink)">
+                                        <span
+                                            className={`border px-2 py-0.5 font-mono text-[11px] font-bold ${
+                                                doc.status === 'PARSED'
+                                                    ? 'pixel-tile-income'
+                                                    : doc.status === 'FAILED'
+                                                      ? 'pixel-tile-expenses'
+                                                      : 'pixel-tile-assets'
+                                            }`}
+                                        >
                                             {doc.status}
                                         </span>
                                     </div>

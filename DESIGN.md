@@ -17,9 +17,13 @@
 
 ---
 
-## 2. Verified Monochrome Palette (R-25, R-29)
+## 2. Verified Pixel Finance Palette (R-25, R-29)
 
-Core palette consists of 2 monochrome poles (dark gray + broken white) with 1 inverse-slab accent (no rainbow hues):
+Built on a dual dark gray (`Grafit`) and broken white (`Kertas`) pixel-grid chassis, accented by 4 semantic Pixel Finance fills with dark charcoal (`#17181A`) ink inside colored tiles (all >= 4.65:1 WCAG AA):
+- `--pf-expenses`: `#E74C3C` (`4.65:1` with `#17181A` ink) -> Beban Usaha, `RISIKO TINGGI`, transposition mismatches, Reject actions
+- `--pf-income`: `#2ECC71` (`8.45:1` with `#17181A` ink) -> Pendapatan, `OK` / `PARSED` / `APPROVED`, `SEIMBANG`, Approve actions
+- `--pf-savings`: `#3498DB` (`5.63:1` with `#17181A` ink) -> Liabilitas & Ekuitas, Primary AI Reconciliation CTA, CSV bank tiles, Edit-Approve actions
+- `--pf-assets`: `#F1C40F` (`10.70:1` with `#17181A` ink) -> Aset, `AS` brand stamp, `AWAITING_HUMAN` / `PENDING` HITL badges, `RISIKO SEDANG`
 
 ### Dark Mode (Grafit, Default)
 - `--bg`: `#17181A` (canvas)

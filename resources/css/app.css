@@ -31,6 +31,11 @@ html[data-theme='dark'] {
     --stripe-a: #2b2e33;
     --stripe-b: #1e2023;
     --grid-line: rgba(242, 239, 231, 0.055);
+    --pf-expenses: #e74c3c;
+    --pf-income: #2ecc71;
+    --pf-savings: #3498db;
+    --pf-assets: #f1c40f;
+    --pf-ink: #17181a;
 }
 
 html[data-theme='light'] {
@@ -50,6 +55,11 @@ html[data-theme='light'] {
     --stripe-a: #e2ded3;
     --stripe-b: #f3f1ea;
     --grid-line: rgba(25, 27, 30, 0.065);
+    --pf-expenses: #e74c3c;
+    --pf-income: #2ecc71;
+    --pf-savings: #3498db;
+    --pf-assets: #f1c40f;
+    --pf-ink: #17181a;
 }
 
 @layer base {
@@ -150,13 +160,52 @@ html[data-theme='light'] {
 }
 
 .pixel-btn-primary {
-    background-color: var(--slab-bg);
-    color: var(--slab-ink);
+    background-color: var(--pf-savings);
+    color: var(--pf-ink);
+}
+
+.pixel-btn-income {
+    background-color: var(--pf-income);
+    color: var(--pf-ink);
+}
+
+.pixel-btn-expenses {
+    background-color: var(--pf-expenses);
+    color: var(--pf-ink);
+}
+
+.pixel-btn-assets {
+    background-color: var(--pf-assets);
+    color: var(--pf-ink);
 }
 
 .pixel-btn-secondary {
     background-color: var(--surface-alt);
     color: var(--ink);
+}
+
+.pixel-tile-expenses {
+    background-color: var(--pf-expenses);
+    color: var(--pf-ink);
+    border-color: var(--border-strong);
+}
+
+.pixel-tile-income {
+    background-color: var(--pf-income);
+    color: var(--pf-ink);
+    border-color: var(--border-strong);
+}
+
+.pixel-tile-savings {
+    background-color: var(--pf-savings);
+    color: var(--pf-ink);
+    border-color: var(--border-strong);
+}
+
+.pixel-tile-assets {
+    background-color: var(--pf-assets);
+    color: var(--pf-ink);
+    border-color: var(--border-strong);
 }
 
 .pixel-slab {

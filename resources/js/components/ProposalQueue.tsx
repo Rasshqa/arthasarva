@@ -24,7 +24,7 @@ interface ProposalQueueProps {
 function RiskBadge({ risk }: { risk: RiskLevel }) {
     if (risk === 'HIGH') {
         return (
-            <span className="inline-flex items-center gap-1.5 border-2 border-(--border-strong) bg-(--slab-bg) px-2.5 py-1 font-mono text-xs font-bold text-(--slab-ink)">
+            <span className="pixel-tile-expenses inline-flex items-center gap-1.5 border-2 px-2.5 py-1 font-mono text-xs font-bold">
                 <PixelAlertIcon className="h-3.5 w-3.5" />
                 RISIKO TINGGI
             </span>
@@ -32,14 +32,14 @@ function RiskBadge({ risk }: { risk: RiskLevel }) {
     }
     if (risk === 'MEDIUM') {
         return (
-            <span className="pixel-hatch inline-flex items-center gap-1.5 border-2 border-(--border-strong) px-2.5 py-1 font-mono text-xs font-bold text-(--ink)">
+            <span className="pixel-tile-assets inline-flex items-center gap-1.5 border-2 px-2.5 py-1 font-mono text-xs font-bold">
                 <PixelAlertIcon className="h-3.5 w-3.5" />
                 RISIKO SEDANG
             </span>
         );
     }
     return (
-        <span className="inline-flex items-center gap-1.5 border border-(--border-ui) bg-(--surface) px-2.5 py-1 font-mono text-xs font-medium text-(--ink)">
+        <span className="pixel-tile-income inline-flex items-center gap-1.5 border border-(--border-strong) px-2.5 py-1 font-mono text-xs font-bold">
             <PixelCheckIcon className="h-3.5 w-3.5" />
             RISIKO RENDAH
         </span>
@@ -66,7 +66,7 @@ function ConfidenceMeterBar({ score }: { score: number }) {
                         <div
                             key={idx}
                             className={`h-3 flex-1 border border-(--border-strong) ${
-                                active ? 'bg-(--slab-bg)' : 'bg-(--surface)'
+                                active ? (belowThreshold ? 'bg-(--pf-expenses)' : 'bg-(--pf-income)') : 'bg-(--surface)'
                             }`}
                         />
                     );
@@ -96,7 +96,7 @@ function TranspositionDiffCard({ receiptAmount, bankAmount }: { receiptAmount: n
                     <PixelAlertIcon className="h-3.5 w-3.5" />
                     DIFF DIGIT TRANSPOSISI (SELISIH HABIS DIBAGI 9)
                 </span>
-                <span className="border border-(--border-ui) bg-(--surface) px-2 py-0.5 font-mono text-[11px] font-bold text-(--ink)">
+                <span className="pixel-tile-assets border px-2 py-0.5 font-mono text-[11px] font-bold">
                     SELISIH: {formatIdr(delta)}
                 </span>
             </div>
@@ -113,9 +113,7 @@ function TranspositionDiffCard({ receiptAmount, bankAmount }: { receiptAmount: n
                                 <span
                                     key={`nota-${idx}`}
                                     className={`inline-flex h-7 w-6 items-center justify-center border ${
-                                        mismatch
-                                            ? 'border-(--border-strong) bg-(--slab-bg) text-(--slab-ink)'
-                                            : 'border-(--border-ui) bg-(--bg) text-(--ink)'
+                                        mismatch ? 'pixel-tile-expenses' : 'border-(--border-ui) bg-(--bg) text-(--ink)'
                                     }`}
                                 >
                                     {digit}
@@ -136,9 +134,7 @@ function TranspositionDiffCard({ receiptAmount, bankAmount }: { receiptAmount: n
                                 <span
                                     key={`bank-${idx}`}
                                     className={`inline-flex h-7 w-6 items-center justify-center border ${
-                                        mismatch
-                                            ? 'border-(--border-strong) bg-(--slab-bg) text-(--slab-ink)'
-                                            : 'border-(--border-ui) bg-(--bg) text-(--ink)'
+                                        mismatch ? 'pixel-tile-expenses' : 'border-(--border-ui) bg-(--bg) text-(--ink)'
                                     }`}
                                 >
                                     {digit}
@@ -682,7 +678,7 @@ export function ProposalQueue({
                                                         editedLines: draftLines,
                                                     })
                                                 }
-                                                className="pixel-btn pixel-btn-primary"
+                                                className="pixel-btn pixel-btn-income"
                                             >
                                                 <PixelCheckIcon className="h-4 w-4" />
                                                 {submittingId === selected.id
@@ -697,7 +693,7 @@ export function ProposalQueue({
                                                     submittingId === selected.id
                                                 }
                                                 onClick={() => onDecide(selected.id, 'APPROVE')}
-                                                className="pixel-btn pixel-btn-primary"
+                                                className="pixel-btn pixel-btn-income"
                                             >
                                                 <PixelCheckIcon className="h-4 w-4" />
                                                 {submittingId === selected.id
@@ -718,7 +714,7 @@ export function ProposalQueue({
                                                         'Ditolak oleh peninjau pada antrean HITL.',
                                                 })
                                             }
-                                            className="pixel-btn pixel-btn-secondary"
+                                            className="pixel-btn pixel-btn-expenses"
                                         >
                                             Tolak Proposal
                                         </button>

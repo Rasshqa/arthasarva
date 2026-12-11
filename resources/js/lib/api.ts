@@ -24,10 +24,10 @@ export function getOrCreateWorkspaceId(): string {
 
 export function getSavedTheme(): 'dark' | 'light' {
     if (typeof window === 'undefined') {
-        return 'dark';
+        return 'light';
     }
     const saved = window.localStorage.getItem(THEME_STORAGE_KEY);
-    return saved === 'light' ? 'light' : 'dark';
+    return saved === 'dark' ? 'dark' : 'light';
 }
 
 export function saveTheme(theme: 'dark' | 'light'): void {

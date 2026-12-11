@@ -348,7 +348,7 @@ export default function Welcome({ laravelVersion }: WelcomeProps) {
                         <div className="flex w-full min-w-0 items-center gap-3 sm:w-auto sm:flex-1">
                             <span
                                 aria-hidden="true"
-                                className="flex h-11 w-11 shrink-0 items-center justify-center border-2 border-(--border-strong) bg-(--slab-bg) font-pixel text-lg font-bold text-(--slab-ink) shadow-[3px_3px_0_var(--shadow-hard)]"
+                                className="pixel-tile-assets flex h-11 w-11 shrink-0 items-center justify-center border-2 font-pixel text-lg font-bold shadow-[3px_3px_0_var(--shadow-hard)]"
                             >
                                 AS
                             </span>
@@ -423,7 +423,7 @@ export default function Welcome({ laravelVersion }: WelcomeProps) {
                         {/* Left Column: Pixel Editorial Title, Custom Goal, Optional BYOK & Primary CTA */}
                         <div className="flex min-w-0 flex-col gap-5 lg:col-span-5">
                             <div className="flex flex-wrap items-center gap-2 font-mono text-xs">
-                                <span className="border-2 border-(--border-strong) bg-(--slab-bg) px-2.5 py-1 font-bold text-(--slab-ink)">
+                                <span className="pixel-tile-assets border-2 px-2.5 py-1 font-bold">
                                     HUMAN-IN-THE-LOOP BOOKKEEPING
                                 </span>
                                 <span className="border border-(--border-ui) bg-(--surface) px-2.5 py-1 text-(--muted)">
@@ -564,7 +564,7 @@ export default function Welcome({ laravelVersion }: WelcomeProps) {
                     <section id="dokumen" className="scroll-mt-24">
                         <div className="pixel-checker mb-6" aria-hidden="true" />
                         <div className="mb-5 flex flex-wrap items-center gap-4">
-                            <span className="pixel-chapter-num" aria-hidden="true">
+                            <span className="pixel-chapter-num pixel-tile-savings" aria-hidden="true">
                                 01
                             </span>
                             <div>
@@ -592,7 +592,7 @@ export default function Welcome({ laravelVersion }: WelcomeProps) {
                     <section id="persetujuan" className="scroll-mt-24">
                         <div className="pixel-checker mb-6" aria-hidden="true" />
                         <div className="mb-5 flex flex-wrap items-center gap-4">
-                            <span className="pixel-chapter-num" aria-hidden="true">
+                            <span className="pixel-chapter-num pixel-tile-assets" aria-hidden="true">
                                 02
                             </span>
                             <div>
@@ -623,7 +623,7 @@ export default function Welcome({ laravelVersion }: WelcomeProps) {
                     <section id="laporan" className="scroll-mt-24">
                         <div className="pixel-checker mb-6" aria-hidden="true" />
                         <div className="mb-5 flex flex-wrap items-center gap-4">
-                            <span className="pixel-chapter-num" aria-hidden="true">
+                            <span className="pixel-chapter-num pixel-tile-income" aria-hidden="true">
                                 03
                             </span>
                             <div>
