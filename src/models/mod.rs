@@ -1,3 +1,27 @@
+mod account;
+mod accounting_period;
+mod agent_run;
+mod agent_run_step;
+mod audit_log;
+mod bank_transaction;
+mod journal_entry;
+mod journal_line;
+mod journal_proposal;
+mod source_document;
 mod user;
+mod workspace;
+mod workspace_membership;
 
-pub use user::{User, UserFactory};
+pub use account::{Account, AccountCategory, NormalBalance};
+pub use accounting_period::{AccountingPeriod, PeriodStatus};
+pub use agent_run::{AgentRun, AgentRunStatus};
+pub use agent_run_step::{AgentRunStep, AgentStepStatus};
+pub use audit_log::{AuditAction, AuditLog};
+pub use bank_transaction::{BankTransaction, MatchStatus, TransactionDirection};
+pub use journal_entry::JournalEntry;
+pub use journal_line::JournalLine;
+pub use journal_proposal::{JournalProposal, ProposalStatus, ProposalType, RiskLevel};
+pub use source_document::{DocumentStatus, DocumentType, SourceDocument};
+pub use user::User;
+pub use workspace::Workspace;
+pub use workspace_membership::{WorkspaceMembership, WorkspaceRole};

@@ -1,17 +1,12 @@
-use laravel::db::seeder;
-use laravel::model::create;
+mod sak_emkm_coa;
 
-use crate::models::User;
+use laravel::db::seeder;
+
+pub use sak_emkm_coa::{
+    GOLDEN_TEMPLATE_DEMO_TOKEN, SAK_EMKM_COA, StandardAccountSpec, sak_emkm_coa, seed_coa_for_workspace,
+};
 
 #[seeder(default, without_events)]
 pub async fn database() -> laravel::Result<()> {
-    // User::factory().count(10).create().await?;
-
-    create!(User::factory() {
-        name: "Test User",
-        email: "test@example.com",
-    })
-    .await?;
-
-    Ok(())
+    sak_emkm_coa().await
 }
