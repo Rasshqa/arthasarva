@@ -1,0 +1,188 @@
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "5"
+
+x-app-build: &app-build
+  context: .
+  dockerfile: Dockerfile
+
+x-app-env: &app-env
+  APP_NAME: ${APP_NAME:-ArthaSarva}
+  APP_ENV: ${APP_ENV:-production}
+  APP_DEBUG: ${APP_DEBUG:-false}
+  APP_KEY: ${APP_KEY:?Set APP_KEY in .env}
+  APP_URL: ${APP_URL:-http://localhost}
+  SERVER_HOST: 0.0.0.0
+  SERVER_PORT: 8000
+  SERVER_SHUTDOWN_TIMEOUT: ${SERVER_SHUTDOWN_TIMEOUT:-20}
+  SERVER_MAX_CONNECTIONS: ${SERVER_MAX_CONNECTIONS:-2048}
+  SERVER_IDLE_TIMEOUT: ${SERVER_IDLE_TIMEOUT:-75}
+  LOG_CHANNEL: ${LOG_CHANNEL:-stderr,daily}
+  LOG_LEVEL: ${LOG_LEVEL:-info}
+  LOG_FORMAT: ${LOG_FORMAT:-json}
+  LOG_DAILY_LEVEL: ${LOG_DAILY_LEVEL:-warn}
+  LOG_DAILY_DAYS: ${LOG_DAILY_DAYS:-14}
+  DB_CONNECTION: postgres
+  DATABASE_URL: postgres://${POSTGRES_USER:-arthasarva}:${POSTGRES_PASSWORD:-arthasarva}@postgres:5432/${POSTGRES_DB:-arthasarva}
+  SESSION_DRIVER: database
+  CACHE_STORE: database
+  QUEUE_CONNECTION: database
+  FILESYSTEM_DISK: local
+  UPLOAD_STORAGE_PATH: /data/uploads
+  WORKSPACE_DEMO_TTL_HOURS: ${WORKSPACE_DEMO_TTL_HOURS:-24}
+  WORKSPACE_DEMO_RATE_LIMIT_PER_HOUR: ${WORKSPACE_DEMO_RATE_LIMIT_PER_HOUR:-20}
+  LLM_PROVIDER: ${LLM_PROVIDER:-gemini}
+  GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+  GEMINI_MODEL: ${GEMINI_MODEL:-gemini-2.5-flash}
+  GEMINI_FALLBACK_PROVIDER: ${GEMINI_FALLBACK_PROVIDER:-gemini}
+  GEMINI_FALLBACK_API_KEY: ${GEMINI_FALLBACK_API_KEY:-}
+  GEMINI_FALLBACK_MODEL: ${GEMINI_FALLBACK_MODEL:-gemini-2.5-flash-lite}
+  GEMINI_TEMPERATURE: ${GEMINI_TEMPERATURE:-0}
+  GEMINI_TIMEOUT_SECS: ${GEMINI_TIMEOUT_SECS:-15}
+  GEMINI_OCR_CONFIDENCE_THRESHOLD: ${GEMINI_OCR_CONFIDENCE_THRESHOLD:-0.85}
+  GEMINI_OCR_GOLDEN_CACHE: ${GEMINI_OCR_GOLDEN_CACHE:-true}
+  INERTIA_SSR: "false"
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    mem_limit: 512m
+    logging: *default-logging
+    networks:
+      - artha_net
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-arthasarva}
+      POSTGRES_USER: ${POSTGRES_USER:-arthasarva}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-arthasarva}
+    volumes:
+      - artha_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-arthasarva} -d ${POSTGRES_DB:-arthasarva}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  migrate:
+    image: arthasarva:${APP_IMAGE_TAG:-latest}
+    build: *app-build
+    command: ["./arthasarva", "migrate", "--force"]
+    environment: *app-env
+    logging: *default-logging
+    networks:
+      - artha_net
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: "no"
+
+  app:
+    image: arthasarva:${APP_IMAGE_TAG:-latest}
+    build: *app-build
+    command: ["./arthasarva"]
+    restart: unless-stopped
+    stop_grace_period: 30s
+    mem_limit: 512m
+    logging: *default-logging
+    networks:
+      - artha_net
+    environment: *app-env
+    volumes:
+      - artha_uploads:/data/uploads
+      - artha_storage:/app/storage
+    depends_on:
+      postgres:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8000/up"]
+      interval: 15s
+      timeout: 5s
+      start_period: 10s
+      retries: 3
+
+  worker:
+    image: arthasarva:${APP_IMAGE_TAG:-latest}
+    build: *app-build
+    command: ["./arthasarva", "queue:work", "--concurrency=4", "--sleep=1", "--max-time=3600"]
+    restart: unless-stopped
+    stop_grace_period: 30s
+    mem_limit: 512m
+    logging: *default-logging
+    networks:
+      - artha_net
+    environment: *app-env
+    volumes:
+      - artha_uploads:/data/uploads
+      - artha_storage:/app/storage
+    depends_on:
+      postgres:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD-SHELL", "grep -q 'queue:work' /proc/1/cmdline"]
+      interval: 30s
+      timeout: 5s
+      start_period: 10s
+      retries: 3
+
+  scheduler:
+    image: arthasarva:${APP_IMAGE_TAG:-latest}
+    build: *app-build
+    command: ["sh", "-c", "while true; do ./arthasarva schedule:run; sleep 60; done"]
+    restart: unless-stopped
+    stop_grace_period: 15s
+    mem_limit: 128m
+    logging: *default-logging
+    networks:
+      - artha_net
+    environment: *app-env
+    volumes:
+      - artha_uploads:/data/uploads
+      - artha_storage:/app/storage
+    depends_on:
+      postgres:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD-SHELL", "grep -q 'schedule:run' /proc/1/cmdline"]
+      interval: 60s
+      timeout: 5s
+      start_period: 10s
+      retries: 3
+
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    mem_limit: 128m
+    logging: *default-logging
+    networks:
+      - artha_net
+    environment:
+      APP_DOMAIN: ${APP_DOMAIN:-:80}
+    ports:
+      - "${HTTP_PORT:-80}:80"
+      - "${HTTPS_PORT:-443}:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      app:
+        condition: service_healthy
+
+networks:
+  artha_net:
+    driver: bridge
+
+volumes:
+  artha_pgdata:
+  artha_uploads:
+  artha_storage:
+  caddy_data:
+  caddy_config:

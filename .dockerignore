@@ -1,0 +1,15 @@
+.git
+.github
+.agents
+.env
+.env.*
+!.env.example
+target
+node_modules
+public/build
+public/hot
+storage/logs/*
+storage/framework/sessions/*
+storage/app/uploads/*
+*.log
+.DS_Store
