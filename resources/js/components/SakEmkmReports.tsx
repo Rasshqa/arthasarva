@@ -114,10 +114,21 @@ export function SakEmkmReports({
                 </div>
             </div>
 
+            {/* Accounting Equation Proof Banner */}
+            <div className="pixel-panel flex flex-wrap items-center justify-between gap-3 px-5 py-3">
+                <span className="font-mono text-xs font-bold text-(--ink)">
+                    PERSAMAAN DASAR AKUNTANSI: ASET ({formatIdr(report.balanceSheet.totalAssetsIdr)}) == LIABILITAS +
+                    EKUITAS ({formatIdr(report.balanceSheet.totalLiabilitiesAndEquityIdr)})
+                </span>
+                <span className="border-2 border-(--border-strong) bg-(--slab-bg) px-2.5 py-1 font-mono text-xs font-bold text-(--slab-ink)">
+                    {report.isBalanced ? 'SEIMBANG (0 SELISIH)' : 'SELISIH TERDETEKSI'}
+                </span>
+            </div>
+
             {/* 3 Official IAI SAK EMKM Components */}
             <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
                 {/* 1. Laporan Laba Rugi */}
-                <section className="pixel-panel p-5">
+                <section className="pixel-panel min-w-0 p-5">
                     <h3 className="border-b-2 border-(--border-ui) pb-2 font-display text-base font-bold text-(--ink)">
                         1. LAPORAN LABA RUGI (SAK EMKM)
                     </h3>
@@ -165,7 +176,7 @@ export function SakEmkmReports({
                             )}
                         </div>
 
-                        <div className="flex items-center justify-between border-t-2 border-(--border-strong) pt-3 font-mono text-sm font-bold text-(--ink)">
+                        <div className="flex items-center justify-between border-t-2 border-b-4 border-double border-(--border-strong) py-2.5 font-mono text-sm font-bold text-(--ink)">
                             <span>LABA / RUGI BERSIH PERIODE</span>
                             <span className="tabular-idr">{formatIdr(report.incomeStatement.netIncomeIdr)}</span>
                         </div>
@@ -173,7 +184,7 @@ export function SakEmkmReports({
                 </section>
 
                 {/* 2. Laporan Posisi Keuangan (Neraca) */}
-                <section className="pixel-panel p-5">
+                <section className="pixel-panel min-w-0 p-5">
                     <h3 className="border-b-2 border-(--border-ui) pb-2 font-display text-base font-bold text-(--ink)">
                         2. LAPORAN POSISI KEUANGAN / NERACA
                     </h3>
@@ -194,7 +205,7 @@ export function SakEmkmReports({
                                     </span>
                                 </div>
                             ))}
-                            <div className="mt-2 flex items-center justify-between font-mono text-xs font-bold text-(--ink)">
+                            <div className="mt-2 flex items-center justify-between border-t-2 border-b-4 border-double border-(--border-strong) py-2 font-mono text-xs font-bold text-(--ink)">
                                 <span>TOTAL ASET</span>
                                 <span className="tabular-idr">{formatIdr(report.balanceSheet.totalAssetsIdr)}</span>
                             </div>
@@ -236,7 +247,7 @@ export function SakEmkmReports({
                                     {formatIdr(report.balanceSheet.currentPeriodNetIncomeIdr)}
                                 </span>
                             </div>
-                            <div className="mt-2 flex items-center justify-between border-t-2 border-(--border-strong) pt-2 font-mono text-xs font-bold text-(--ink)">
+                            <div className="mt-2 flex items-center justify-between border-t-2 border-b-4 border-double border-(--border-strong) py-2 font-mono text-xs font-bold text-(--ink)">
                                 <span>TOTAL LIABILITAS + EKUITAS</span>
                                 <span className="tabular-idr">
                                     {formatIdr(report.balanceSheet.totalLiabilitiesAndEquityIdr)}

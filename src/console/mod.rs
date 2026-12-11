@@ -6,7 +6,7 @@ use crate::actions::demo::cleanup_expired_demo_workspaces;
 
 #[schedule::tasks]
 fn schedule(schedule: &mut Schedule) {
-    schedule.call(run_demo_cleanup).hourly();
+    schedule.call(run_demo_cleanup).every_fifteen_minutes();
 }
 
 async fn run_demo_cleanup() -> laravel::Result<()> {

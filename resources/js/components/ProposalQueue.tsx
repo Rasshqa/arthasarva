@@ -46,6 +46,112 @@ function RiskBadge({ risk }: { risk: RiskLevel }) {
     );
 }
 
+function ConfidenceMeterBar({ score }: { score: number }) {
+    const pct = Math.max(0, Math.min(100, Math.round(score * 100)));
+    const filledSegments = Math.round(pct / 10);
+    const belowThreshold = score < 0.85;
+
+    return (
+        <div className="border-2 border-(--border-ui) bg-(--bg) p-3">
+            <div className="mb-1.5 flex items-center justify-between gap-2 font-mono text-xs">
+                <span className="font-bold text-(--ink)">KEYAKINAN EKSTRAKSI OCR</span>
+                <span className="font-bold text-(--ink)">
+                    {(score * 100).toFixed(1)}% {belowThreshold ? '(DI BAWAH AMBANG 85%)' : '(DI ATAS AMBANG 85%)'}
+                </span>
+            </div>
+            <div className="relative flex gap-1" role="meter" aria-valuenow={pct} aria-valuemin={0} aria-valuemax={100}>
+                {Array.from({ length: 10 }, (_, idx) => {
+                    const active = idx < filledSegments;
+                    return (
+                        <div
+                            key={idx}
+                            className={`h-3 flex-1 border border-(--border-strong) ${
+                                active ? 'bg-(--slab-bg)' : 'bg-(--surface)'
+                            }`}
+                        />
+                    );
+                })}
+            </div>
+            <div className="mt-1 flex justify-between font-mono text-[10px] text-(--muted)">
+                <span>0%</span>
+                <span>BATAS Tinjau Ulang: 85%</span>
+                <span>100%</span>
+            </div>
+        </div>
+    );
+}
+
+function TranspositionDiffCard({ receiptAmount, bankAmount }: { receiptAmount: number; bankAmount: number }) {
+    const aDigits = String(Math.abs(receiptAmount));
+    const bDigits = String(Math.abs(bankAmount));
+    const maxLen = Math.max(aDigits.length, bDigits.length);
+    const aPadded = aDigits.padStart(maxLen, '0').split('');
+    const bPadded = bDigits.padStart(maxLen, '0').split('');
+    const delta = Math.abs(receiptAmount - bankAmount);
+
+    return (
+        <div className="border-2 border-(--border-strong) bg-(--bg) p-3.5">
+            <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+                <span className="inline-flex items-center gap-1.5 font-mono text-xs font-bold text-(--ink)">
+                    <PixelAlertIcon className="h-3.5 w-3.5" />
+                    DIFF DIGIT TRANSPOSISI (SELISIH HABIS DIBAGI 9)
+                </span>
+                <span className="border border-(--border-ui) bg-(--surface) px-2 py-0.5 font-mono text-[11px] font-bold text-(--ink)">
+                    SELISIH: {formatIdr(delta)}
+                </span>
+            </div>
+
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                <div className="border border-(--border-ui) bg-(--surface) p-2.5">
+                    <div className="mb-1.5 font-mono text-[10px] font-bold text-(--muted)">
+                        ANGKA NOTA (OCR): {formatIdr(receiptAmount)}
+                    </div>
+                    <div className="flex flex-wrap gap-1 font-mono text-xs font-bold">
+                        {aPadded.map((digit, idx) => {
+                            const mismatch = digit !== bPadded[idx];
+                            return (
+                                <span
+                                    key={`nota-${idx}`}
+                                    className={`inline-flex h-7 w-6 items-center justify-center border ${
+                                        mismatch
+                                            ? 'border-(--border-strong) bg-(--slab-bg) text-(--slab-ink)'
+                                            : 'border-(--border-ui) bg-(--bg) text-(--ink)'
+                                    }`}
+                                >
+                                    {digit}
+                                </span>
+                            );
+                        })}
+                    </div>
+                </div>
+
+                <div className="border border-(--border-ui) bg-(--surface) p-2.5">
+                    <div className="mb-1.5 font-mono text-[10px] font-bold text-(--muted)">
+                        ANGKA MUTASI BANK: {formatIdr(bankAmount)}
+                    </div>
+                    <div className="flex flex-wrap gap-1 font-mono text-xs font-bold">
+                        {bPadded.map((digit, idx) => {
+                            const mismatch = digit !== aPadded[idx];
+                            return (
+                                <span
+                                    key={`bank-${idx}`}
+                                    className={`inline-flex h-7 w-6 items-center justify-center border ${
+                                        mismatch
+                                            ? 'border-(--border-strong) bg-(--slab-bg) text-(--slab-ink)'
+                                            : 'border-(--border-ui) bg-(--bg) text-(--ink)'
+                                    }`}
+                                >
+                                    {digit}
+                                </span>
+                            );
+                        })}
+                    </div>
+                </div>
+            </div>
+        </div>
+    );
+}
+
 function AuthenticatedReceiptPreview({
     workspaceId,
     fileUrl,
@@ -245,7 +351,7 @@ export function ProposalQueue({
         <div className="flex flex-col gap-6">
             <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
                 {/* Left selector list */}
-                <div className="flex flex-col gap-2 lg:col-span-4">
+                <div className="flex min-w-0 flex-col gap-2 lg:col-span-4">
                     <div className="flex items-center justify-between border-b-2 border-(--border-ui) pb-2">
                         <span className="font-mono text-xs font-bold text-(--ink)">
                             MENUNGGU KEPUTUSAN ({pending.length})
@@ -262,7 +368,7 @@ export function ProposalQueue({
                                     key={item.id}
                                     type="button"
                                     onClick={() => setSelectedId(item.id)}
-                                    className={`flex min-h-[64px] w-full flex-col gap-2 border-2 p-3 text-left transition-colors ${
+                                    className={`flex min-h-[64px] w-full shrink-0 flex-col gap-2 border-2 p-3 text-left transition-colors ${
                                         isSelected
                                             ? 'border-(--border-strong) bg-(--surface-alt) shadow-[4px_4px_0_var(--shadow-hard)]'
                                             : 'border-(--border-ui) bg-(--surface) hover:bg-(--surface-alt)'
@@ -274,12 +380,14 @@ export function ProposalQueue({
                                             {isPending ? 'PENDING' : item.status}
                                         </span>
                                     </div>
-                                    <div className="text-sm font-semibold text-(--ink)">
+                                    <div className="text-sm font-semibold wrap-break-word text-(--ink)">
                                         {item.proposedLines?.memo ?? 'Usulan Jurnal Rekonsiliasi'}
                                     </div>
                                     <div className="flex flex-wrap items-center justify-between gap-2 font-mono text-xs text-(--muted)">
                                         <span>OCR {(item.confidenceScore * 100).toFixed(0)}%</span>
-                                        {item.anomalyFlags.length > 0 && <span>{item.anomalyFlags.join(', ')}</span>}
+                                        {item.anomalyFlags.length > 0 && (
+                                            <span className="wrap-break-word">{item.anomalyFlags.join(', ')}</span>
+                                        )}
                                     </div>
                                 </button>
                             );
@@ -288,7 +396,7 @@ export function ProposalQueue({
                 </div>
 
                 {/* Right split-screen evidence + decision editor */}
-                <div className="lg:col-span-8">
+                <div className="min-w-0 lg:col-span-8">
                     {selected && (
                         <div className="pixel-panel-strong flex flex-col gap-5 p-4 sm:p-6">
                             <div className="flex flex-wrap items-start justify-between gap-3 border-b-2 border-(--border-subtle) pb-4">
@@ -362,6 +470,8 @@ export function ProposalQueue({
                                 </div>
 
                                 <div className="flex flex-col gap-3">
+                                    <ConfidenceMeterBar score={selected.confidenceScore} />
+
                                     <div className="border-2 border-(--border-ui) bg-(--bg) p-3.5">
                                         <div className="mb-1 font-mono text-xs font-bold text-(--muted)">
                                             {viewMode === 'plain'
@@ -372,11 +482,22 @@ export function ProposalQueue({
                                             {selected.explanationText}
                                         </p>
                                         {viewMode === 'accountant' && (
-                                            <div className="mt-2 border-t border-(--border-subtle) pt-2 font-mono text-xs text-(--muted)">
+                                            <div className="mt-2 border-t border-(--border-subtle) pt-2 font-mono text-xs break-all text-(--muted)">
                                                 Wait Token: {selected.waitToken}
                                             </div>
                                         )}
                                     </div>
+
+                                    {selected.anomalyFlags.includes('TRANSPOSITION_SWAP') &&
+                                        typeof selected.sourceDocument?.extractedPayload?.amountIdr === 'number' &&
+                                        selected.bankTransaction && (
+                                            <TranspositionDiffCard
+                                                receiptAmount={Number(
+                                                    selected.sourceDocument.extractedPayload.amountIdr,
+                                                )}
+                                                bankAmount={selected.bankTransaction.amountIdr}
+                                            />
+                                        )}
 
                                     {selected.anomalyFlags.length > 0 && (
                                         <div className="flex flex-wrap gap-2">

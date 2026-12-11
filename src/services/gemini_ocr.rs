@@ -1,6 +1,8 @@
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD as BASE64_STANDARD;
+use laravel::cache;
 use laravel::http::client;
+use laravel::time::ToSpan;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
@@ -35,6 +37,16 @@ pub async fn extract_receipt(
     mime_type: &str,
     filename_hint: &str,
 ) -> laravel::Result<OcrExtraction> {
+    extract_receipt_with_key(sha256_hash, bytes, mime_type, filename_hint, None).await
+}
+
+pub async fn extract_receipt_with_key(
+    sha256_hash: &str,
+    bytes: &[u8],
+    mime_type: &str,
+    filename_hint: &str,
+    override_api_key: Option<&str>,
+) -> laravel::Result<OcrExtraction> {
     let gemini = laravel::config().section::<Gemini>().clone();
 
     if gemini.ocr_golden_cache
@@ -51,19 +63,23 @@ pub async fn extract_receipt(
         });
     }
 
-    if let Some(primary_key) = gemini.api_key.as_deref().filter(|k| !k.trim().is_empty()) {
-        match call_gemini_vision(
-            primary_key,
-            &gemini.model,
-            gemini.temperature,
-            gemini.timeout,
-            bytes,
-            mime_type,
-        )
-        .await
-        {
+    // Global PostgreSQL SHA-256 OCR cache prevents redundant LLM calls across workspaces
+    let cache_key = format!("ocr:v1:{sha256_hash}");
+    if let Ok(Some(mut cached)) = cache::get::<OcrExtraction>(&cache_key).await {
+        cached.source = "postgres_cache".to_owned();
+        return Ok(cached);
+    }
+
+    let primary_key = override_api_key
+        .map(str::trim)
+        .filter(|k| !k.is_empty())
+        .or_else(|| gemini.api_key.as_deref().filter(|k| !k.trim().is_empty()));
+
+    if let Some(key) = primary_key {
+        match call_gemini_vision(key, &gemini.model, gemini.temperature, gemini.timeout, bytes, mime_type).await {
             Ok(mut extracted) => {
                 extracted.source = "gemini_primary".to_owned();
+                let _ = cache::put(&cache_key, &extracted, 24.hours()).await;
                 return Ok(extracted);
             }
             Err(primary_err) => {
@@ -72,7 +88,7 @@ pub async fn extract_receipt(
                     .fallback_api_key
                     .as_deref()
                     .filter(|k| !k.trim().is_empty())
-                    .unwrap_or(primary_key);
+                    .unwrap_or(key);
 
                 if let Ok(mut extracted) = call_gemini_vision(
                     fallback_key,
@@ -85,10 +101,30 @@ pub async fn extract_receipt(
                 .await
                 {
                     extracted.source = "gemini_fallback".to_owned();
+                    let _ = cache::put(&cache_key, &extracted, 24.hours()).await;
                     return Ok(extracted);
                 }
             }
         }
+    }
+
+    if let (Some(base_url), Some(oai_key)) = (
+        gemini.openai_api_base.as_deref().filter(|s| !s.trim().is_empty()),
+        gemini.openai_api_key.as_deref().filter(|s| !s.trim().is_empty()),
+    ) && let Ok(mut extracted) = call_openai_compat_vision(
+        base_url,
+        oai_key,
+        &gemini.openai_model,
+        gemini.temperature,
+        gemini.timeout,
+        bytes,
+        mime_type,
+    )
+    .await
+    {
+        extracted.source = "openai_compat".to_owned();
+        let _ = cache::put(&cache_key, &extracted, 24.hours()).await;
+        return Ok(extracted);
     }
 
     // Honest low-confidence fallback so HITL Approval Queue flags MEDIUM risk for manual verification
@@ -101,6 +137,81 @@ pub async fn extract_receipt(
         confidence_score: 0.62,
         source: "manual_review_fallback".to_owned(),
     })
+}
+
+pub struct ReconciliationBriefInput<'a> {
+    pub goal: &'a str,
+    pub receipts_count: usize,
+    pub bank_rows_count: usize,
+    pub high_risk_count: usize,
+    pub medium_risk_count: usize,
+    pub low_risk_count: usize,
+    pub anomaly_flags: &'a [String],
+    pub override_api_key: Option<&'a str>,
+}
+
+pub async fn synthesize_reconciliation_brief(input: ReconciliationBriefInput<'_>) -> String {
+    let deterministic_brief = format!(
+        "Tujuan: {}. Memeriksa {} nota dan {} mutasi bank. \
+Ditemukan {} item risiko tinggi ({}) dan {} item confidence rendah (< 85%), \
+serta {} draf standar. Semua entri menunggu persetujuan manusia sebelum masuk ke buku besar SAK EMKM.",
+        input.goal,
+        input.receipts_count,
+        input.bank_rows_count,
+        input.high_risk_count,
+        if input.anomaly_flags.is_empty() {
+            "tidak ada anomali kritis".to_owned()
+        } else {
+            input.anomaly_flags.join(", ")
+        },
+        input.medium_risk_count,
+        input.low_risk_count,
+    );
+
+    let gemini = laravel::config().section::<Gemini>().clone();
+    let api_key = input
+        .override_api_key
+        .map(str::trim)
+        .filter(|k| !k.is_empty())
+        .or_else(|| gemini.api_key.as_deref().filter(|k| !k.trim().is_empty()));
+
+    let Some(key) = api_key else {
+        return deterministic_brief;
+    };
+
+    let url = format!(
+        "https://generativelanguage.googleapis.com/v1beta/models/{}:generateContent?key={key}",
+        gemini.model
+    );
+    let prompt = format!(
+        "Tulis ringkasan audit 2 kalimat dalam Bahasa Indonesia (tanpa tanda em-dash) untuk admin keuangan UMKM berdasarkan fakta ini. \
+Jangan mengarang angka baru. Fakta: goal=\"{}\", nota={}, mutasi_bank={}, \
+risiko_tinggi={}, risiko_sedang={}, risiko_rendah={}, flags={:?}.",
+        input.goal,
+        input.receipts_count,
+        input.bank_rows_count,
+        input.high_risk_count,
+        input.medium_risk_count,
+        input.low_risk_count,
+        input.anomaly_flags
+    );
+    let payload = json!({
+        "contents": [{ "parts": [{ "text": prompt }] }],
+        "generationConfig": { "temperature": 0.0, "maxOutputTokens": 180 }
+    });
+
+    if let Ok(resp) = client::post(&url).timeout(gemini.timeout).json(&payload).send().await
+        && resp.successful()
+        && let Ok(body) = resp.json::<serde_json::Value>()
+        && let Some(text) = body["candidates"][0]["content"]["parts"][0]["text"].as_str()
+    {
+        let clean = text.trim().replace('\u{2014}', ", ");
+        if !clean.is_empty() {
+            return clean;
+        }
+    }
+
+    deterministic_brief
 }
 
 async fn call_gemini_vision(
@@ -158,7 +269,68 @@ ringkasan barang (description), dan confidence_score antara 0.0 hingga 1.0.";
         .as_str()
         .ok_or_else(|| laravel::Error::msg("Gemini response missing JSON text part"))?;
 
-    let raw: GeminiRawReceipt = serde_json::from_str(text)?;
+    parse_raw_receipt_json(text, "gemini")
+}
+
+async fn call_openai_compat_vision(
+    base_url: &str,
+    api_key: &str,
+    model: &str,
+    temperature: f32,
+    timeout: laravel::time::ExactDuration,
+    bytes: &[u8],
+    mime_type: &str,
+) -> laravel::Result<OcrExtraction> {
+    let url = format!("{}/chat/completions", base_url.trim_end_matches('/'));
+    let b64 = BASE64_STANDARD.encode(bytes);
+    let data_url = format!("data:{mime_type};base64,{b64}");
+
+    let payload = json!({
+        "model": model,
+        "temperature": temperature,
+        "response_format": { "type": "json_object" },
+        "messages": [{
+            "role": "user",
+            "content": [
+                {
+                    "type": "text",
+                    "text": "Ekstrak nota belanja UMKM Indonesia ke JSON dengan field: vendor (string), tx_date (YYYY-MM-DD), amount_idr (integer rupiah bulat), suggested_expense_code (5101|5201|5202|5203|1105), description (string), confidence_score (0.0-1.0)."
+                },
+                { "type": "image_url", "image_url": { "url": data_url } }
+            ]
+        }]
+    });
+
+    let response = client::post(&url)
+        .timeout(timeout)
+        .header("authorization", format!("Bearer {api_key}"))
+        .json(&payload)
+        .send()
+        .await?;
+
+    if !response.successful() {
+        return Err(laravel::Error::msg(format!(
+            "OpenAI-compatible Vision API returned HTTP {}",
+            response.status()
+        )));
+    }
+
+    let body: serde_json::Value = response.json()?;
+    let text = body["choices"][0]["message"]["content"]
+        .as_str()
+        .ok_or_else(|| laravel::Error::msg("Vision response missing message content"))?;
+
+    parse_raw_receipt_json(text, "openai_compat")
+}
+
+fn parse_raw_receipt_json(text: &str, source: &str) -> laravel::Result<OcrExtraction> {
+    let clean = text
+        .trim()
+        .trim_start_matches("```json")
+        .trim_start_matches("```")
+        .trim_end_matches("```")
+        .trim();
+    let raw: GeminiRawReceipt = serde_json::from_str(clean)?;
     let clamped_confidence = raw.confidence_score.clamp(0.0, 1.0);
     let expense_code = raw
         .suggested_expense_code
@@ -174,6 +346,6 @@ ringkasan barang (description), dan confidence_score antara 0.0 hingga 1.0.";
             .description
             .unwrap_or_else(|| "Pembelian operasional UMKM".to_owned()),
         confidence_score: clamped_confidence,
-        source: "gemini".to_owned(),
+        source: source.to_owned(),
     })
 }

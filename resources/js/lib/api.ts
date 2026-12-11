@@ -1,5 +1,6 @@
 const WORKSPACE_STORAGE_KEY = 'arthasarva_workspace_id';
 const THEME_STORAGE_KEY = 'arthasarva_theme';
+const SESSION_LLM_KEY_STORAGE = 'arthasarva_session_llm_key';
 
 export function getOrCreateWorkspaceId(): string {
     if (typeof window === 'undefined') {
@@ -33,6 +34,25 @@ export function saveTheme(theme: 'dark' | 'light'): void {
     if (typeof window !== 'undefined') {
         window.localStorage.setItem(THEME_STORAGE_KEY, theme);
         document.documentElement.setAttribute('data-theme', theme);
+    }
+}
+
+export function getSessionLlmKey(): string {
+    if (typeof window === 'undefined') {
+        return '';
+    }
+    return window.sessionStorage.getItem(SESSION_LLM_KEY_STORAGE) ?? '';
+}
+
+export function saveSessionLlmKey(key: string): void {
+    if (typeof window === 'undefined') {
+        return;
+    }
+    const trimmed = key.trim();
+    if (trimmed) {
+        window.sessionStorage.setItem(SESSION_LLM_KEY_STORAGE, trimmed);
+    } else {
+        window.sessionStorage.removeItem(SESSION_LLM_KEY_STORAGE);
     }
 }
 

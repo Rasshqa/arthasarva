@@ -38,6 +38,15 @@ pub struct Gemini {
 
     #[env("GEMINI_OCR_GOLDEN_CACHE", default = true)]
     pub ocr_golden_cache: bool,
+
+    #[env("LLM_API_BASE")]
+    pub openai_api_base: Option<String>,
+
+    #[env("LLM_API_KEY")]
+    pub openai_api_key: Option<String>,
+
+    #[env("LLM_MODEL", default = "gpt-4o-mini")]
+    pub openai_model: String,
 }
 
 #[derive(Debug, Clone, Section)]

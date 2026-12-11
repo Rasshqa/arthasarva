@@ -1,15 +1,18 @@
 import { Head } from '@inertiajs/react';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 
-import { PixelAlertIcon, PixelCheckIcon, PixelDocIcon, PixelPlayIcon, PixelResetIcon } from '../components/PixelIcons';
+import { AgentPipelineRail } from '../components/AgentPipelineRail';
+import { DocumentInbox } from '../components/DocumentInbox';
+import { PixelAlertIcon, PixelPlayIcon, PixelResetIcon } from '../components/PixelIcons';
 import { ProposalQueue } from '../components/ProposalQueue';
 import { SakEmkmReports } from '../components/SakEmkmReports';
 import {
     fetchApi,
-    fetchDocumentBlobUrl,
     getOrCreateWorkspaceId,
     getSavedTheme,
+    getSessionLlmKey,
     newIdempotencyKey,
+    saveSessionLlmKey,
     saveTheme,
 } from '../lib/api';
 import type {
@@ -26,95 +29,42 @@ import type {
     ViewMode,
 } from '../types/arthasarva';
 
-type ActiveTab = 'documents' | 'agent' | 'approvals' | 'reports';
-
 interface WelcomeProps {
     laravelVersion: string;
 }
 
-function DocumentThumbnail({
-    workspaceId,
-    fileUrl,
-    docType,
-    filename,
-}: {
-    workspaceId: string;
-    fileUrl: string;
-    docType: DocumentSummary['docType'];
-    filename: string;
-}) {
-    const [src, setSrc] = useState<string | null>(null);
-
-    useEffect(() => {
-        if (docType !== 'RECEIPT_IMAGE' && docType !== 'WA_TRANSFER') {
-            setSrc(null);
-            return;
-        }
-        let active = true;
-        let objUrl: string | null = null;
-        fetchDocumentBlobUrl(fileUrl, workspaceId)
-            .then((url) => {
-                if (!active) {
-                    URL.revokeObjectURL(url);
-                    return;
-                }
-                objUrl = url;
-                setSrc(url);
-            })
-            .catch(() => {
-                if (active) {
-                    setSrc(null);
-                }
-            });
-
-        return () => {
-            active = false;
-            if (objUrl) {
-                URL.revokeObjectURL(objUrl);
-            }
-        };
-    }, [docType, fileUrl, workspaceId]);
-
-    if (docType === 'BANK_CSV' || docType === 'BANK_XLSX') {
-        return (
-            <div className="flex h-20 w-20 shrink-0 flex-col items-center justify-center border-2 border-(--border-ui) bg-(--bg) font-mono text-xs font-bold text-(--ink)">
-                <span>CSV</span>
-                <span className="text-[10px] text-(--muted)">BANK</span>
-            </div>
-        );
-    }
-
-    if (!src) {
-        return (
-            <div className="flex h-20 w-20 shrink-0 items-center justify-center border-2 border-(--border-ui) bg-(--bg) font-mono text-[10px] text-(--muted)">
-                IMG
-            </div>
-        );
-    }
-
-    return (
-        <img
-            src={src}
-            alt={filename}
-            className="pixel-img h-20 w-20 shrink-0 border-2 border-(--border-ui) bg-(--bg) object-cover"
-        />
-    );
-}
+const GOAL_PRESETS = [
+    {
+        label: 'Rekonsiliasi penuh & deteksi transposisi',
+        value: 'Rekonsiliasi penuh nota dan mutasi bank 2026-12 serta deteksi kesalahan transposisi digit dan duplikasi.',
+    },
+    {
+        label: 'Prioritaskan nota keyakinan < 85%',
+        value: 'Periksa dokumen berkeyakinan OCR di bawah 85% dan siapkan usulan jurnal konservatif untuk pemeriksaan manusia.',
+    },
+    {
+        label: 'Validasi pos Laba Rugi & Neraca',
+        value: 'Cocokkan beban bahan baku, listrik, dan penjualan harian sebelum penguncian Neraca SAK EMKM.',
+    },
+] as const;
 
 export default function Welcome({ laravelVersion }: WelcomeProps) {
     const [workspaceId] = useState<string>(() => getOrCreateWorkspaceId());
     const [theme, setTheme] = useState<ThemeMode>(() => getSavedTheme());
     const [viewMode, setViewMode] = useState<ViewMode>('plain');
-    const [activeTab, setActiveTab] = useState<ActiveTab>('documents');
 
     const [bootstrap, setBootstrap] = useState<BootstrapData | null>(null);
     const [documents, setDocuments] = useState<DocumentSummary[]>([]);
-    const [runs, setRuns] = useState<AgentRunRecord[]>([]);
+    const [runsCount, setRunsCount] = useState<number>(0);
     const [activeRunDetail, setActiveRunDetail] = useState<AgentRunDetail | null>(null);
     const [proposals, setProposals] = useState<ProposalItem[]>([]);
     const [auditLogs, setAuditLogs] = useState<AuditLogItem[]>([]);
     const [periods, setPeriods] = useState<PeriodSummary[]>([]);
     const [sakReport, setSakReport] = useState<SakEmkmData | null>(null);
+
+    const [agentGoal, setAgentGoal] = useState<string>(GOAL_PRESETS[0].value);
+    const [showByokPanel, setShowByokPanel] = useState<boolean>(false);
+    const [byokKey, setByokKey] = useState<string>(() => getSessionLlmKey());
 
     const [loadingWorkspace, setLoadingWorkspace] = useState(true);
     const [workspaceError, setWorkspaceError] = useState<string | null>(null);
@@ -126,11 +76,16 @@ export default function Welcome({ laravelVersion }: WelcomeProps) {
     const [submittingProposalId, setSubmittingProposalId] = useState<string | null>(null);
     const [closingPeriod, setClosingPeriod] = useState(false);
 
-    const fileInputRef = useRef<HTMLInputElement | null>(null);
-
     useEffect(() => {
         saveTheme(theme);
     }, [theme]);
+
+    const jumpToSection = (sectionId: string) => {
+        const el = document.getElementById(sectionId);
+        if (el) {
+            el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        }
+    };
 
     const loadWorkspaceData = useCallback(async () => {
         const [docs, runList, propList, logs, periodList, report] = await Promise.all([
@@ -143,7 +98,7 @@ export default function Welcome({ laravelVersion }: WelcomeProps) {
         ]);
 
         setDocuments(docs);
-        setRuns(runList);
+        setRunsCount(runList.length);
         setProposals(propList);
         setAuditLogs(logs);
         setPeriods(periodList);
@@ -180,7 +135,7 @@ export default function Welcome({ laravelVersion }: WelcomeProps) {
         void initializeWorkspace();
     }, [initializeWorkspace]);
 
-    // 1.2s short polling while an agent run is QUEUED or RUNNING
+    // 1.5s visibility-aware short polling while an agent run is QUEUED or RUNNING
     const activeRunId = activeRunDetail?.run.id ?? null;
     const activeRunStatus = activeRunDetail?.run.status ?? null;
     useEffect(() => {
@@ -188,6 +143,9 @@ export default function Welcome({ laravelVersion }: WelcomeProps) {
             return;
         }
         const timer = window.setInterval(async () => {
+            if (document.visibilityState !== 'visible') {
+                return;
+            }
             try {
                 const detail = await fetchApi<AgentRunDetail>(
                     `/api/v1/workspaces/${workspaceId}/agent-runs/${activeRunId}`,
@@ -200,7 +158,7 @@ export default function Welcome({ laravelVersion }: WelcomeProps) {
             } catch {
                 // Transient poll failure does not terminate polling loop
             }
-        }, 1200);
+        }, 1500);
 
         return () => window.clearInterval(timer);
     }, [activeRunId, activeRunStatus, loadWorkspaceData, workspaceId]);
@@ -246,9 +204,6 @@ export default function Welcome({ laravelVersion }: WelcomeProps) {
             });
         } finally {
             setUploading(false);
-            if (fileInputRef.current) {
-                fileInputRef.current.value = '';
-            }
         }
     };
 
@@ -256,18 +211,26 @@ export default function Welcome({ laravelVersion }: WelcomeProps) {
         setStartingRun(true);
         setBanner(null);
         try {
+            const headers: Record<string, string> = {
+                'Idempotency-Key': newIdempotencyKey('agent-run'),
+            };
+            const trimmedKey = byokKey.trim();
+            if (trimmedKey.length > 0) {
+                headers['X-LLM-API-Key'] = trimmedKey;
+            }
+
             const started = await fetchApi<{ runId: string }>(
                 `/api/v1/workspaces/${workspaceId}/agent-runs`,
                 workspaceId,
                 {
                     method: 'POST',
-                    headers: {
-                        'Idempotency-Key': newIdempotencyKey('agent-run'),
-                    },
-                    body: JSON.stringify({ periodCode: '2026-12' }),
+                    headers,
+                    body: JSON.stringify({
+                        periodCode: '2026-12',
+                        goal: agentGoal.trim() || GOAL_PRESETS[0].value,
+                    }),
                 },
             );
-            setActiveTab('agent');
             const detail = await fetchApi<AgentRunDetail>(
                 `/api/v1/workspaces/${workspaceId}/agent-runs/${started.runId}`,
                 workspaceId,
@@ -276,7 +239,7 @@ export default function Welcome({ laravelVersion }: WelcomeProps) {
             await loadWorkspaceData();
             setBanner({
                 kind: 'info',
-                text: 'Workflow ReconcilePeriodV1 berjalan dan mencatat setiap langkah ke PostgreSQL.',
+                text: 'Pipeline ReconcilePeriodV1 dijalankan dan setiap tool call direkam ke PostgreSQL.',
             });
         } catch (err) {
             setBanner({
@@ -294,10 +257,9 @@ export default function Welcome({ laravelVersion }: WelcomeProps) {
         try {
             await fetchApi('/api/v1/demo/reset', workspaceId, { method: 'POST' });
             await loadWorkspaceData();
-            setActiveTab('documents');
             setBanner({
                 kind: 'info',
-                text: 'Workspace demo berhasil dipulihkan ke dataset awal Toko Kue & Kopi Nusantara.',
+                text: 'Workspace demo dipulihkan ke dataset awal Toko Kue & Kopi Nusantara.',
             });
         } catch (err) {
             setBanner({
@@ -383,22 +345,47 @@ export default function Welcome({ laravelVersion }: WelcomeProps) {
                 {/* Compact Sticky Monochrome Pixel Header */}
                 <header className="sticky top-0 z-30 border-b-2 border-(--border-ui) bg-(--bg)/95">
                     <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-3 px-4 py-3 sm:px-6">
-                        <div className="flex items-center gap-3">
+                        <div className="flex w-full min-w-0 items-center gap-3 sm:w-auto sm:flex-1">
                             <span
                                 aria-hidden="true"
-                                className="flex h-10 w-10 items-center justify-center border-2 border-(--border-strong) bg-(--slab-bg) font-pixel text-lg font-bold text-(--slab-ink) shadow-[3px_3px_0_var(--shadow-hard)]"
+                                className="flex h-11 w-11 shrink-0 items-center justify-center border-2 border-(--border-strong) bg-(--slab-bg) font-pixel text-lg font-bold text-(--slab-ink) shadow-[3px_3px_0_var(--shadow-hard)]"
                             >
                                 AS
                             </span>
-                            <div>
+                            <div className="min-w-0 flex-1">
                                 <div className="font-display text-base font-bold tracking-tight text-(--ink)">
                                     ArthaSarva
                                 </div>
-                                <div className="font-mono text-[11px] text-(--muted)">
-                                    SESI: {workspaceId.slice(0, 8)}
+                                <div className="font-mono text-[11px] leading-snug wrap-break-word text-(--muted)">
+                                    {bootstrap?.name ?? 'Toko Kue & Kopi Nusantara'} |{' '}
+                                    {activePeriod?.periodCode ?? '2026-12'} | {workspaceId.slice(0, 8)}
                                 </div>
                             </div>
                         </div>
+
+                        <nav aria-label="Navigasi bab utama" className="hidden items-center gap-2 lg:flex">
+                            <button
+                                type="button"
+                                onClick={() => jumpToSection('dokumen')}
+                                className="pixel-btn pixel-btn-secondary px-3 py-2 font-mono text-xs"
+                            >
+                                01 Dokumen ({documents.length})
+                            </button>
+                            <button
+                                type="button"
+                                onClick={() => jumpToSection('persetujuan')}
+                                className="pixel-btn pixel-btn-secondary px-3 py-2 font-mono text-xs"
+                            >
+                                02 Antrean HITL ({pendingCount})
+                            </button>
+                            <button
+                                type="button"
+                                onClick={() => jumpToSection('laporan')}
+                                className="pixel-btn pixel-btn-secondary px-3 py-2 font-mono text-xs"
+                            >
+                                03 SAK EMKM ({activePeriod?.status ?? 'OPEN'})
+                            </button>
+                        </nav>
 
                         <div className="flex flex-wrap items-center gap-2">
                             <button
@@ -430,308 +417,194 @@ export default function Welcome({ laravelVersion }: WelcomeProps) {
                     </div>
                 </header>
 
-                <main className="mx-auto flex max-w-7xl flex-col gap-6 px-4 py-6 sm:px-6">
-                    {/* Hero Command Band */}
-                    <section className="grid grid-cols-1 gap-6 lg:grid-cols-12">
-                        <div className="flex flex-col justify-between gap-4 lg:col-span-7">
-                            <div className="flex flex-col items-start gap-3">
-                                <span className="font-mono text-xs font-semibold text-(--muted)">
-                                    WORKBENCH REKONSILIASI SAK EMKM
+                {/* Above-the-Fold Split Command Workbench */}
+                <section className="pixel-grid-bg border-b-2 border-(--border-ui) px-4 py-8 sm:px-6 lg:py-10">
+                    <div className="mx-auto grid max-w-7xl grid-cols-1 gap-8 lg:grid-cols-12 lg:items-start">
+                        {/* Left Column: Pixel Editorial Title, Custom Goal, Optional BYOK & Primary CTA */}
+                        <div className="flex min-w-0 flex-col gap-5 lg:col-span-5">
+                            <div className="flex flex-wrap items-center gap-2 font-mono text-xs">
+                                <span className="border-2 border-(--border-strong) bg-(--slab-bg) px-2.5 py-1 font-bold text-(--slab-ink)">
+                                    HUMAN-IN-THE-LOOP BOOKKEEPING
                                 </span>
-                                <h1 className="font-display text-2xl leading-tight font-bold tracking-tight text-(--ink) sm:text-4xl">
-                                    Rekonsiliasi Nota & Mutasi Bank,{' '}
-                                    <span className="pixel-slab font-pixel text-2xl sm:text-4xl">
-                                        Terkendali Manusia
-                                    </span>
+                                <span className="border border-(--border-ui) bg-(--surface) px-2.5 py-1 text-(--muted)">
+                                    {runsCount} EKSEKUSI AGEN
+                                </span>
+                            </div>
+
+                            <div>
+                                <h1 className="pixel-slab text-xl sm:text-2xl">
+                                    Rekonsiliasi & Tutup Buku UMKM SAK EMKM
                                 </h1>
-                                <p className="max-w-2xl text-sm leading-relaxed text-(--muted) sm:text-base">
-                                    Agen memindai nota, menormalkan CSV bank, dan melacak anomali tukar digit. Buku
-                                    besar tetap append-only hingga Anda menekan Setujui.
+                                <p className="mt-4 text-sm leading-relaxed text-(--ink)">
+                                    Agen OCR mengekstrak bukti belanja ke angka IDR bulat, mendeteksi duplikasi SHA-256
+                                    serta transposisi digit, lalu menahan setiap rancangan jurnal di gerbang persetujuan
+                                    manusia sebelum masuk ke buku besar append-only.
                                 </p>
                             </div>
 
-                            <div className="flex flex-wrap items-center gap-3">
-                                <button
-                                    type="button"
-                                    disabled={startingRun || loadingWorkspace}
-                                    onClick={handleStartReconciliation}
-                                    className="pixel-btn pixel-btn-primary"
-                                >
-                                    <PixelPlayIcon className="h-4 w-4" />
-                                    {startingRun ? 'Menjadwalkan Agen...' : 'Jalankan Rekonsiliasi Agen'}
-                                </button>
+                            {/* Custom Agent Goal + Presets */}
+                            <div className="pixel-panel-strong flex flex-col gap-3 p-4">
+                                <label htmlFor="agent-goal-input" className="font-mono text-xs font-bold text-(--ink)">
+                                    INSTRUKSI AGEN (DEKOMPOSISI TUGAS)
+                                </label>
+                                <textarea
+                                    id="agent-goal-input"
+                                    rows={3}
+                                    value={agentGoal}
+                                    onChange={(e) => setAgentGoal(e.target.value)}
+                                    className="w-full border-2 border-(--border-ui) bg-(--bg) px-3 py-2 text-sm leading-snug text-(--ink)"
+                                    placeholder="Tulis instruksi pemeriksaan dokumen untuk periode 2026-12..."
+                                />
+                                <div className="flex flex-wrap gap-1.5">
+                                    {GOAL_PRESETS.map((preset) => (
+                                        <button
+                                            key={preset.label}
+                                            type="button"
+                                            onClick={() => setAgentGoal(preset.value)}
+                                            className="min-h-[36px] border border-(--border-ui) bg-(--bg) px-2.5 py-1 text-left font-mono text-[11px] font-medium whitespace-normal text-(--ink) hover:border-(--border-strong) hover:bg-(--slab-bg) hover:text-(--slab-ink)"
+                                        >
+                                            {preset.label}
+                                        </button>
+                                    ))}
+                                </div>
 
-                                <button
-                                    type="button"
-                                    onClick={() => setActiveTab('approvals')}
-                                    className="pixel-btn pixel-btn-secondary"
-                                >
-                                    Antrean Persetujuan ({pendingCount})
-                                </button>
+                                {/* Optional BYOK API Key (Session-Only, Never Stored in DB) */}
+                                <div className="border-t border-(--border-subtle) pt-3">
+                                    <button
+                                        type="button"
+                                        onClick={() => setShowByokPanel((prev) => !prev)}
+                                        className="font-mono text-xs font-bold text-(--muted) underline underline-offset-4 hover:text-(--ink)"
+                                    >
+                                        {showByokPanel
+                                            ? 'Tutup Kunci API Opsional (BYOK)'
+                                            : 'Atur Kunci API Sendiri (Opsional / BYOK)'}
+                                    </button>
+                                    {showByokPanel && (
+                                        <div className="mt-2.5 flex flex-col gap-2">
+                                            <label
+                                                htmlFor="byok-key-input"
+                                                className="font-mono text-[11px] text-(--muted)"
+                                            >
+                                                Header X-LLM-API-Key (tersimpan hanya di sessionStorage browser, tidak
+                                                disimpan ke database). Kosongkan untuk memakai cache SHA-256 & fallback
+                                                server.
+                                            </label>
+                                            <input
+                                                id="byok-key-input"
+                                                type="password"
+                                                autoComplete="off"
+                                                value={byokKey}
+                                                onChange={(e) => {
+                                                    setByokKey(e.target.value);
+                                                    saveSessionLlmKey(e.target.value);
+                                                }}
+                                                placeholder="AIza... atau sk-..."
+                                                className="min-h-[40px] w-full border-2 border-(--border-ui) bg-(--bg) px-3 py-1.5 font-mono text-xs text-(--ink)"
+                                            />
+                                        </div>
+                                    )}
+                                </div>
+
+                                <div className="flex flex-wrap items-center gap-3 pt-1">
+                                    <button
+                                        type="button"
+                                        disabled={startingRun || loadingWorkspace}
+                                        onClick={handleStartReconciliation}
+                                        className="pixel-btn pixel-btn-primary w-full sm:w-auto"
+                                    >
+                                        <PixelPlayIcon className="h-4 w-4" />
+                                        {startingRun ? 'Memulai Pipeline Agen...' : 'Jalankan Rekonsiliasi Agen'}
+                                    </button>
+                                    <button
+                                        type="button"
+                                        onClick={() => jumpToSection('persetujuan')}
+                                        className="pixel-btn pixel-btn-secondary w-full sm:w-auto"
+                                    >
+                                        Lihat Antrean HITL ({pendingCount})
+                                    </button>
+                                </div>
                             </div>
                         </div>
 
-                        {/* Live Real-DB Status Matrix */}
-                        <div className="pixel-panel-strong flex flex-col justify-between gap-4 p-5 lg:col-span-5">
-                            <div className="flex items-center justify-between border-b-2 border-(--border-subtle) pb-2">
-                                <span className="font-mono text-xs font-bold text-(--ink)">
-                                    STATUS WORKSPACE TERISOLASI
-                                </span>
-                                <span className="border border-(--border-ui) px-2 py-0.5 font-mono text-[11px] text-(--ink)">
-                                    {activePeriod?.status ?? 'MEMUAT'}
-                                </span>
-                            </div>
-
-                            <div className="text-sm font-semibold text-(--ink)">
-                                {bootstrap?.name ?? 'Toko Kue & Kopi Nusantara (Data Sintetis)'}
-                            </div>
-
-                            <dl className="grid grid-cols-2 gap-3">
-                                <div className="border border-(--border-ui) bg-(--bg) p-3">
-                                    <dt className="font-mono text-[11px] text-(--muted)">DOKUMEN MASUK</dt>
-                                    <dd className="tabular-idr mt-1 text-xl font-bold text-(--ink)">
-                                        {documents.length}
-                                    </dd>
-                                </div>
-                                <div className="border border-(--border-ui) bg-(--bg) p-3">
-                                    <dt className="font-mono text-[11px] text-(--muted)">ANTRIAN HITL</dt>
-                                    <dd className="tabular-idr mt-1 text-xl font-bold text-(--ink)">{pendingCount}</dd>
-                                </div>
-                                <div className="border border-(--border-ui) bg-(--bg) p-3">
-                                    <dt className="font-mono text-[11px] text-(--muted)">JURNAL TERBUKU</dt>
-                                    <dd className="tabular-idr mt-1 text-xl font-bold text-(--ink)">
-                                        {sakReport?.journalEntries.length ?? 0}
-                                    </dd>
-                                </div>
-                                <div className="border border-(--border-ui) bg-(--bg) p-3">
-                                    <dt className="font-mono text-[11px] text-(--muted)">RIWAYAT RUN</dt>
-                                    <dd className="tabular-idr mt-1 text-xl font-bold text-(--ink)">{runs.length}</dd>
-                                </div>
-                            </dl>
+                        {/* Right Column: Always-Visible Durable Workflow Pipeline Rail */}
+                        <div className="min-w-0 lg:col-span-7">
+                            <AgentPipelineRail
+                                runDetail={activeRunDetail}
+                                pendingCount={pendingCount}
+                                onJumpToApprovals={() => jumpToSection('persetujuan')}
+                            />
                         </div>
+                    </div>
+                </section>
+
+                <main className="mx-auto flex max-w-7xl flex-col gap-10 px-4 py-8 sm:px-6">
+                    {/* Feedback / Error Banner */}
+                    {(banner || workspaceError) && (
+                        <div
+                            role={banner?.kind === 'error' || workspaceError ? 'alert' : 'status'}
+                            className="pixel-panel-strong flex flex-wrap items-center justify-between gap-3 px-4 py-3"
+                        >
+                            <div className="flex items-center gap-2 font-mono text-xs font-semibold text-(--ink)">
+                                <PixelAlertIcon className="h-4 w-4 shrink-0" />
+                                <span>{workspaceError ?? banner?.text}</span>
+                            </div>
+                            {workspaceError && (
+                                <button
+                                    type="button"
+                                    onClick={initializeWorkspace}
+                                    className="pixel-btn pixel-btn-primary px-3 py-1 text-xs"
+                                >
+                                    Muat Ulang
+                                </button>
+                            )}
+                        </div>
+                    )}
+
+                    {/* Chapter 01: Documents & Bank Statements */}
+                    <section id="dokumen" className="scroll-mt-24">
+                        <div className="pixel-checker mb-6" aria-hidden="true" />
+                        <div className="mb-5 flex flex-wrap items-center gap-4">
+                            <span className="pixel-chapter-num" aria-hidden="true">
+                                01
+                            </span>
+                            <div>
+                                <div className="font-mono text-xs font-bold text-(--muted)">
+                                    BAB 01 / INPUT BUKTI TRANSAKSI
+                                </div>
+                                <h2 className="font-display text-xl font-bold text-(--ink)">
+                                    Kotak Masuk Dokumen & Mutasi Bank
+                                </h2>
+                            </div>
+                        </div>
+
+                        <DocumentInbox
+                            workspaceId={workspaceId}
+                            documents={documents}
+                            loading={loadingWorkspace}
+                            error={workspaceError}
+                            uploading={uploading}
+                            onRetry={initializeWorkspace}
+                            onUploadFiles={handleUploadFiles}
+                        />
                     </section>
 
-                    <div className="pixel-checker" aria-hidden="true" />
-
-                    {/* Global Feedback Banner */}
-                    {banner && (
-                        <div
-                            role="status"
-                            className={`flex flex-wrap items-center justify-between gap-3 border-2 p-3.5 font-mono text-xs ${
-                                banner.kind === 'error'
-                                    ? 'border-(--border-strong) bg-(--slab-bg) text-(--slab-ink)'
-                                    : 'border-(--border-strong) bg-(--surface-alt) text-(--ink)'
-                            }`}
-                        >
-                            <span>{banner.text}</span>
-                            <button
-                                type="button"
-                                onClick={() => setBanner(null)}
-                                className="underline underline-offset-4"
-                            >
-                                Tutup
-                            </button>
+                    {/* Chapter 02: Split-Screen HITL Approval Queue */}
+                    <section id="persetujuan" className="scroll-mt-24">
+                        <div className="pixel-checker mb-6" aria-hidden="true" />
+                        <div className="mb-5 flex flex-wrap items-center gap-4">
+                            <span className="pixel-chapter-num" aria-hidden="true">
+                                02
+                            </span>
+                            <div>
+                                <div className="font-mono text-xs font-bold text-(--muted)">
+                                    BAB 02 / GERBANG HUMAN-IN-THE-LOOP (GATE 1)
+                                </div>
+                                <h2 className="font-display text-xl font-bold text-(--ink)">
+                                    Antrean Persetujuan Usulan Jurnal
+                                </h2>
+                            </div>
                         </div>
-                    )}
 
-                    {/* 4-Tab Keyboard-Navigable Bar */}
-                    <nav aria-label="Tahapan Kerja ArthaSarva" className="flex flex-wrap gap-2">
-                        {(
-                            [
-                                { id: 'documents', label: `01 Dokumen (${documents.length})` },
-                                { id: 'agent', label: `02 Jejak Agen (${activeRunDetail?.steps.length ?? 0})` },
-                                { id: 'approvals', label: `03 Persetujuan HITL (${pendingCount})` },
-                                { id: 'reports', label: '04 Tutup Buku & SAK EMKM' },
-                            ] as const
-                        ).map((tab) => {
-                            const active = activeTab === tab.id;
-                            return (
-                                <button
-                                    key={tab.id}
-                                    type="button"
-                                    onClick={() => setActiveTab(tab.id)}
-                                    className={`pixel-btn ${
-                                        active ? 'pixel-btn-primary' : 'pixel-btn-secondary'
-                                    } text-xs`}
-                                >
-                                    {tab.label}
-                                </button>
-                            );
-                        })}
-                    </nav>
-
-                    {/* Tab 01: Documents & Upload */}
-                    {activeTab === 'documents' && (
-                        <section className="flex flex-col gap-5">
-                            <div className="pixel-panel-strong flex flex-col gap-4 p-5">
-                                <div className="flex flex-wrap items-center justify-between gap-3">
-                                    <div>
-                                        <h2 className="font-display text-lg font-bold text-(--ink)">
-                                            Unggah Nota Belanja & Mutasi Bank
-                                        </h2>
-                                        <p className="mt-1 text-sm text-(--muted)">
-                                            Terima foto nota (JPG/PNG maks 10 MB) dan CSV bank berantakan (maks 5 MB).
-                                            File identik otomatis ditandai via SHA-256.
-                                        </p>
-                                    </div>
-
-                                    <div className="flex flex-wrap gap-2">
-                                        <input
-                                            ref={fileInputRef}
-                                            type="file"
-                                            accept=".png,.jpg,.jpeg,.csv,.xlsx"
-                                            aria-label="Pilih berkas nota atau mutasi bank"
-                                            onChange={(e) => handleUploadFiles(e.target.files)}
-                                            className="sr-only"
-                                        />
-                                        <button
-                                            type="button"
-                                            disabled={uploading}
-                                            onClick={() => fileInputRef.current?.click()}
-                                            className="pixel-btn pixel-btn-primary"
-                                        >
-                                            <PixelDocIcon className="h-4 w-4" />
-                                            {uploading ? 'Mengunggah...' : 'Pilih Berkas untuk Diunggah'}
-                                        </button>
-                                    </div>
-                                </div>
-                            </div>
-
-                            {loadingWorkspace ? (
-                                <div className="pixel-panel p-6 font-mono text-sm text-(--muted)">
-                                    Menyiapkan dokumen workspace...
-                                </div>
-                            ) : workspaceError ? (
-                                <div className="pixel-panel-strong flex flex-col gap-3 p-6">
-                                    <p className="font-mono text-sm font-bold text-(--ink)">
-                                        Koneksi Workspace Bermasalah
-                                    </p>
-                                    <p className="text-sm text-(--muted)">{workspaceError}</p>
-                                    <div>
-                                        <button
-                                            type="button"
-                                            onClick={initializeWorkspace}
-                                            className="pixel-btn pixel-btn-primary"
-                                        >
-                                            Coba Lagi
-                                        </button>
-                                    </div>
-                                </div>
-                            ) : documents.length === 0 ? (
-                                <div className="pixel-panel p-6">
-                                    <p className="text-sm text-(--muted)">
-                                        Belum ada dokumen di workspace ini. Unggah foto nota atau klik Reset Demo.
-                                    </p>
-                                </div>
-                            ) : (
-                                <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-                                    {documents.map((doc) => (
-                                        <article key={doc.id} className="pixel-panel flex items-start gap-4 p-4">
-                                            <DocumentThumbnail
-                                                workspaceId={workspaceId}
-                                                fileUrl={doc.fileUrl}
-                                                docType={doc.docType}
-                                                filename={doc.filename}
-                                            />
-                                            <div className="flex min-w-0 flex-1 flex-col gap-1.5">
-                                                <div className="flex flex-wrap items-center justify-between gap-2">
-                                                    <span className="border border-(--border-ui) bg-(--bg) px-2 py-0.5 font-mono text-[11px] font-semibold text-(--ink)">
-                                                        {doc.docType}
-                                                    </span>
-                                                    <span className="font-mono text-xs font-bold text-(--ink)">
-                                                        {doc.status}
-                                                    </span>
-                                                </div>
-                                                <h3 className="truncate font-display text-sm font-bold text-(--ink)">
-                                                    {doc.filename}
-                                                </h3>
-                                                <p className="truncate font-mono text-[11px] text-(--muted)">
-                                                    SHA-256: {doc.sha256Hash.slice(0, 18)}...
-                                                </p>
-                                            </div>
-                                        </article>
-                                    ))}
-                                </div>
-                            )}
-                        </section>
-                    )}
-
-                    {/* Tab 02: Live Agent Activity Rail (Short Polling) */}
-                    {activeTab === 'agent' && (
-                        <section className="flex flex-col gap-5">
-                            <div className="pixel-panel-strong flex flex-wrap items-center justify-between gap-4 p-5">
-                                <div>
-                                    <div className="font-mono text-xs font-bold text-(--muted)">
-                                        DURABLE WORKFLOW: RECONCILE_PERIOD_V1 (POLLING 1.2S)
-                                    </div>
-                                    <h2 className="mt-1 font-display text-lg font-bold text-(--ink)">
-                                        {activeRunDetail?.run.goal ?? 'Belum Ada Eksekusi Agen'}
-                                    </h2>
-                                </div>
-
-                                <div className="flex flex-wrap items-center gap-3">
-                                    {activeRunDetail && (
-                                        <span className="border-2 border-(--border-strong) bg-(--slab-bg) px-3 py-1 font-mono text-xs font-bold text-(--slab-ink)">
-                                            STATUS: {activeRunDetail.run.status}
-                                        </span>
-                                    )}
-                                    {activeRunDetail?.run.status === 'AWAITING_HUMAN' && (
-                                        <button
-                                            type="button"
-                                            onClick={() => setActiveTab('approvals')}
-                                            className="pixel-btn pixel-btn-primary text-xs"
-                                        >
-                                            Lanjut ke Persetujuan HITL ({pendingCount})
-                                        </button>
-                                    )}
-                                </div>
-                            </div>
-
-                            {!activeRunDetail ? (
-                                <div className="pixel-panel p-6">
-                                    <p className="text-sm text-(--muted)">
-                                        Klik tombol <strong className="text-(--ink)">Jalankan Rekonsiliasi Agen</strong>{' '}
-                                        di bagian atas untuk melihat pemanggilan alat OCR, parser CSV, deteksi duplikat,
-                                        dan pelacakan selisih angka secara berurutan.
-                                    </p>
-                                </div>
-                            ) : (
-                                <div className="flex flex-col gap-3">
-                                    {activeRunDetail.steps.map((step) => (
-                                        <div key={step.id} className="pixel-panel flex flex-col gap-2 p-4">
-                                            <div className="flex flex-wrap items-center justify-between gap-2">
-                                                <div className="flex items-center gap-2">
-                                                    <span className="flex h-7 w-7 items-center justify-center border border-(--border-strong) bg-(--slab-bg) font-mono text-xs font-bold text-(--slab-ink)">
-                                                        {String(step.stepIndex).padStart(2, '0')}
-                                                    </span>
-                                                    <span className="font-mono text-sm font-bold text-(--ink)">
-                                                        {step.toolName}
-                                                    </span>
-                                                </div>
-                                                <div className="flex items-center gap-2 font-mono text-xs">
-                                                    <span className="text-(--muted)">{step.latencyMs} ms</span>
-                                                    <span className="inline-flex items-center gap-1 border border-(--border-strong) px-2 py-0.5 font-bold text-(--ink)">
-                                                        {step.status === 'OK' ? (
-                                                            <PixelCheckIcon className="h-3 w-3" />
-                                                        ) : (
-                                                            <PixelAlertIcon className="h-3 w-3" />
-                                                        )}
-                                                        {step.status}
-                                                    </span>
-                                                </div>
-                                            </div>
-                                            <pre className="overflow-x-auto border border-(--border-subtle) bg-(--bg) p-2.5 font-mono text-xs text-(--muted)">
-                                                {JSON.stringify(step.outputSummary)}
-                                            </pre>
-                                        </div>
-                                    ))}
-                                </div>
-                            )}
-                        </section>
-                    )}
-
-                    {/* Tab 03: Split-Screen HITL Approval Queue */}
-                    {activeTab === 'approvals' && (
                         <ProposalQueue
                             workspaceId={workspaceId}
                             proposals={proposals}
@@ -744,10 +617,25 @@ export default function Welcome({ laravelVersion }: WelcomeProps) {
                             onRetry={initializeWorkspace}
                             onDecide={handleDecideProposal}
                         />
-                    )}
+                    </section>
 
-                    {/* Tab 04: Period Close & 3-Component SAK EMKM */}
-                    {activeTab === 'reports' && (
+                    {/* Chapter 03: Period Close & 3-Component SAK EMKM */}
+                    <section id="laporan" className="scroll-mt-24">
+                        <div className="pixel-checker mb-6" aria-hidden="true" />
+                        <div className="mb-5 flex flex-wrap items-center gap-4">
+                            <span className="pixel-chapter-num" aria-hidden="true">
+                                03
+                            </span>
+                            <div>
+                                <div className="font-mono text-xs font-bold text-(--muted)">
+                                    BAB 03 / PENYAJIAN STANDAR IAI (GATE 2)
+                                </div>
+                                <h2 className="font-display text-xl font-bold text-(--ink)">
+                                    Tutup Buku & Laporan Keuangan SAK EMKM
+                                </h2>
+                            </div>
+                        </div>
+
                         <SakEmkmReports
                             period={activePeriod}
                             report={sakReport}
@@ -757,13 +645,13 @@ export default function Welcome({ laravelVersion }: WelcomeProps) {
                             onRetry={initializeWorkspace}
                             onClosePeriod={handleClosePeriod}
                         />
-                    )}
+                    </section>
                 </main>
 
-                <footer className="mt-10 border-t-2 border-(--border-ui) bg-(--surface) px-4 py-4 sm:px-6">
+                <footer className="mt-10 border-t-2 border-(--border-ui) bg-(--surface) px-4 py-5 sm:px-6">
                     <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-3 font-mono text-xs text-(--muted)">
                         <span>ArthaSarva | Data Sintetis UMKM & Standar SAK EMKM IAI</span>
-                        <span>Laravel Rust v{laravelVersion} + PostgreSQL 16</span>
+                        <span>Laravel Rust v{laravelVersion} + PostgreSQL</span>
                     </div>
                 </footer>
             </div>

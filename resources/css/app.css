@@ -30,6 +30,7 @@ html[data-theme='dark'] {
     --checker-b: #222427;
     --stripe-a: #2b2e33;
     --stripe-b: #1e2023;
+    --grid-line: rgba(242, 239, 231, 0.055);
 }
 
 html[data-theme='light'] {
@@ -48,6 +49,7 @@ html[data-theme='light'] {
     --checker-b: #f3f1ea;
     --stripe-a: #e2ded3;
     --stripe-b: #f3f1ea;
+    --grid-line: rgba(25, 27, 30, 0.065);
 }
 
 @layer base {
@@ -61,6 +63,7 @@ html[data-theme='light'] {
         background-color: var(--bg);
         color: var(--ink);
         font-family: var(--font-sans);
+        scroll-behavior: smooth;
     }
 
     body {
@@ -76,6 +79,13 @@ html[data-theme='light'] {
     }
 }
 
+.pixel-grid-bg {
+    background-image:
+        linear-gradient(var(--grid-line) 1px, transparent 1px),
+        linear-gradient(90deg, var(--grid-line) 1px, transparent 1px);
+    background-size: 24px 24px;
+}
+
 .pixel-panel {
     background-color: var(--surface);
     border: 2px solid var(--border-ui);
@@ -85,6 +95,22 @@ html[data-theme='light'] {
     background-color: var(--surface-alt);
     border: 2px solid var(--border-strong);
     box-shadow: 5px 5px 0 var(--shadow-hard);
+}
+
+.pixel-chapter-num {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 44px;
+    height: 44px;
+    background-color: var(--slab-bg);
+    color: var(--slab-ink);
+    border: 2px solid var(--border-strong);
+    box-shadow: 4px 4px 0 var(--shadow-hard);
+    font-family: var(--font-pixel);
+    font-size: 1.125rem;
+    font-weight: 700;
+    flex-shrink: 0;
 }
 
 .pixel-btn {
@@ -135,12 +161,19 @@ html[data-theme='light'] {
 
 .pixel-slab {
     display: inline-block;
+    max-width: 100%;
     background-color: var(--slab-bg);
     color: var(--slab-ink);
     border: 2px solid var(--border-ui);
     box-shadow: 4px 4px 0 var(--shadow-hard);
-    padding: 0.15em 0.45em;
+    padding: 0.12em 0.42em;
     transform: rotate(-1.2deg);
+}
+
+@media (max-width: 639px) {
+    .pixel-slab {
+        transform: none;
+    }
 }
 
 .pixel-checker {
@@ -172,6 +205,9 @@ html[data-theme='light'] {
 }
 
 @media (prefers-reduced-motion: reduce) {
+    html {
+        scroll-behavior: auto;
+    }
     .pixel-btn,
     .pixel-slab {
         transition: none !important;

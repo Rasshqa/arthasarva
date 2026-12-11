@@ -115,11 +115,18 @@ pub async fn store(Params(workspace_id): Params<Uuid>, request: Request) -> Resp
         }
     };
 
+    let override_api_key = request
+        .header("x-llm-api-key")
+        .map(str::trim)
+        .filter(|k| !k.is_empty())
+        .map(str::to_owned);
+
     let workflow = ReconcilePeriodV1 {
         workspace_id: workspace.id,
         agent_run_id: run_record.id,
         period_code,
         document_ids: body.document_ids,
+        override_api_key,
     };
 
     let started_wf = match workflow.start().await {

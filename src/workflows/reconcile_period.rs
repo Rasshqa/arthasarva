@@ -34,6 +34,7 @@ pub struct ReconcilePeriodV1 {
     pub agent_run_id: Uuid,
     pub period_code: String,
     pub document_ids: Vec<Uuid>,
+    pub override_api_key: Option<String>,
 }
 
 pub fn run_completion_token(agent_run_id: Uuid) -> String {
@@ -108,7 +109,14 @@ impl ReconcilePeriodV1 {
                 .unwrap_or("nota.png")
                 .to_owned();
 
-            let extracted = gemini_ocr::extract_receipt(&doc.sha256_hash, &bytes, mime, &filename).await?;
+            let extracted = gemini_ocr::extract_receipt_with_key(
+                &doc.sha256_hash,
+                &bytes,
+                mime,
+                &filename,
+                self.override_api_key.as_deref(),
+            )
+            .await?;
             if extracted.source == "golden_cache" {
                 cache_hits += 1;
             }
@@ -421,7 +429,49 @@ impl ReconcilePeriodV1 {
             staged += 1;
         }
 
+        let mut anomaly_flags: Vec<String> = report
+            .proposals
+            .iter()
+            .flat_map(|p| p.anomaly_flags.iter().cloned())
+            .collect();
+        anomaly_flags.sort();
+        anomaly_flags.dedup();
+
+        let high_count = report
+            .proposals
+            .iter()
+            .filter(|p| p.risk_level == DomainRiskLevel::High)
+            .count();
+        let medium_count = report
+            .proposals
+            .iter()
+            .filter(|p| p.risk_level == DomainRiskLevel::Medium)
+            .count();
+        let low_count = report
+            .proposals
+            .iter()
+            .filter(|p| p.risk_level == DomainRiskLevel::Low)
+            .count();
+        let receipt_count = report
+            .proposals
+            .iter()
+            .filter(|p| p.source_document_id.is_some())
+            .count();
+        let bank_count = report.matched_bank_fingerprints.len() + report.anomaly_bank_fingerprints.len();
+
         let mut agent_run = AgentRun::find_or_fail(self.agent_run_id).await?;
+        let ai_summary = gemini_ocr::synthesize_reconciliation_brief(gemini_ocr::ReconciliationBriefInput {
+            goal: &agent_run.goal,
+            receipts_count: receipt_count,
+            bank_rows_count: bank_count,
+            high_risk_count: high_count,
+            medium_risk_count: medium_count,
+            low_risk_count: low_count,
+            anomaly_flags: &anomaly_flags,
+            override_api_key: self.override_api_key.as_deref(),
+        })
+        .await;
+
         let next_status = if staged > 0 {
             AgentRunStatus::AwaitingHuman
         } else {
@@ -434,7 +484,11 @@ impl ReconcilePeriodV1 {
             5,
             "stage_proposed_actions",
             json!({ "workspaceId": self.workspace_id }),
-            json!({ "stagedProposals": staged, "awaitingHuman": staged > 0 }),
+            json!({
+                "stagedProposals": staged,
+                "awaitingHuman": staged > 0,
+                "aiSummary": ai_summary,
+            }),
             started.elapsed().as_millis() as i32,
             AgentStepStatus::Ok,
         )

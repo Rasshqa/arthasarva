@@ -17,14 +17,18 @@ pub fn routes(route: &mut Router) {
             .middleware(Throttle::per_hour(60));
 
         route.get("/workspaces/{workspace_id}/documents", documents::index);
-        route.post("/workspaces/{workspace_id}/documents", documents::store);
+        route
+            .post("/workspaces/{workspace_id}/documents", documents::store)
+            .middleware(Throttle::per_hour(30));
         route.get(
             "/workspaces/{workspace_id}/documents/{doc_id}/file",
             documents::show_file,
         );
 
         route.get("/workspaces/{workspace_id}/agent-runs", agent_runs::index);
-        route.post("/workspaces/{workspace_id}/agent-runs", agent_runs::store);
+        route
+            .post("/workspaces/{workspace_id}/agent-runs", agent_runs::store)
+            .middleware(Throttle::per_hour(30));
         route.get("/workspaces/{workspace_id}/agent-runs/{run_id}", agent_runs::show);
 
         route.get("/workspaces/{workspace_id}/proposals", proposals::index);
