@@ -1,19 +1,26 @@
-interface Props {
+import { Head, Link } from '@inertiajs/react';
+
+interface ErrorProps {
     error: {
         status: number;
         message: string;
     };
 }
 
-export default function Error({ error }: Props) {
+export default function ErrorPage({ error }: ErrorProps) {
     return (
         <>
-            <div className="flex min-h-screen items-center justify-center bg-white px-6 text-[#1b1b18]">
-                <main className="flex items-center gap-4 text-[#706f6c]">
-                    <span className="border-r border-[#1b1b18]/10 pr-4 text-lg font-medium text-[#1b1b18]">
-                        {error.status}
-                    </span>
-                    <p className="text-sm">{error.message}</p>
+            <Head title={`Kesalahan ${error.status} | ArthaSarva`} />
+            <div className="flex min-h-dvh items-center justify-center bg-(--bg) p-6 text-(--ink)">
+                <main className="pixel-panel-strong flex w-full max-w-md flex-col gap-4 p-6">
+                    <div className="pixel-slab w-fit font-pixel text-3xl font-bold">{error.status}</div>
+                    <h1 className="font-display text-xl font-bold text-(--ink)">Permintaan Tidak Dapat Diproses</h1>
+                    <p className="text-sm text-(--muted)">{error.message}</p>
+                    <div>
+                        <Link href="/" className="pixel-btn pixel-btn-primary">
+                            Kembali ke Workbench ArthaSarva
+                        </Link>
+                    </div>
                 </main>
             </div>
         </>

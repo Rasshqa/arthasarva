@@ -7,8 +7,174 @@
 @source not '../../target';
 
 @theme {
-    --font-sans:
-        'Instrument Sans', ui-sans-serif, system-ui, sans-serif, 'Apple Color Emoji', 'Segoe UI Emoji',
-        'Segoe UI Symbol', 'Noto Color Emoji';
-    --font-serif: 'Instrument Serif', ui-serif, Georgia, serif;
+    --font-sans: 'Plus Jakarta Sans', ui-sans-serif, system-ui, sans-serif;
+    --font-display: 'Space Grotesk', ui-sans-serif, system-ui, sans-serif;
+    --font-pixel: 'Pixelify Sans', 'JetBrains Mono', monospace;
+    --font-mono: 'JetBrains Mono', ui-monospace, monospace;
+}
+
+:root,
+html[data-theme='dark'] {
+    --bg: #17181a;
+    --surface: #222427;
+    --surface-alt: #2b2e33;
+    --ink: #f2efe7;
+    --muted: #c2beb5;
+    --border-subtle: #4e525a;
+    --border-ui: #7a7f8a;
+    --border-strong: #f2efe7;
+    --shadow-hard: #0b0c0d;
+    --slab-bg: #f2efe7;
+    --slab-ink: #17181a;
+    --checker-a: #f2efe7;
+    --checker-b: #222427;
+    --stripe-a: #2b2e33;
+    --stripe-b: #1e2023;
+}
+
+html[data-theme='light'] {
+    --bg: #f3f1ea;
+    --surface: #eae6dc;
+    --surface-alt: #fffdf7;
+    --ink: #191b1e;
+    --muted: #484b52;
+    --border-subtle: #c7c3b8;
+    --border-ui: #767a82;
+    --border-strong: #191b1e;
+    --shadow-hard: #191b1e;
+    --slab-bg: #191b1e;
+    --slab-ink: #f3f1ea;
+    --checker-a: #191b1e;
+    --checker-b: #f3f1ea;
+    --stripe-a: #e2ded3;
+    --stripe-b: #f3f1ea;
+}
+
+@layer base {
+    *,
+    *::before,
+    *::after {
+        border-radius: 0 !important;
+    }
+
+    html {
+        background-color: var(--bg);
+        color: var(--ink);
+        font-family: var(--font-sans);
+    }
+
+    body {
+        background-color: var(--bg);
+        color: var(--ink);
+        min-height: 100dvh;
+        overflow-x: hidden;
+    }
+
+    :focus-visible {
+        outline: 3px solid var(--ink);
+        outline-offset: 2px;
+    }
+}
+
+.pixel-panel {
+    background-color: var(--surface);
+    border: 2px solid var(--border-ui);
+}
+
+.pixel-panel-strong {
+    background-color: var(--surface-alt);
+    border: 2px solid var(--border-strong);
+    box-shadow: 5px 5px 0 var(--shadow-hard);
+}
+
+.pixel-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.5rem;
+    min-height: 44px;
+    padding: 0.625rem 1rem;
+    border: 2px solid var(--border-strong);
+    font-family: var(--font-mono);
+    font-size: 0.8125rem;
+    font-weight: 600;
+    letter-spacing: 0.02em;
+    box-shadow: 4px 4px 0 var(--shadow-hard);
+    transition:
+        transform 120ms steps(3, end),
+        box-shadow 120ms steps(3, end),
+        background-color 120ms steps(2, end);
+    cursor: pointer;
+}
+
+.pixel-btn:hover:not(:disabled) {
+    transform: translate(-2px, -2px);
+    box-shadow: 6px 6px 0 var(--shadow-hard);
+}
+
+.pixel-btn:active:not(:disabled) {
+    transform: translate(2px, 2px);
+    box-shadow: 1px 1px 0 var(--shadow-hard);
+}
+
+.pixel-btn:disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
+    box-shadow: none;
+}
+
+.pixel-btn-primary {
+    background-color: var(--slab-bg);
+    color: var(--slab-ink);
+}
+
+.pixel-btn-secondary {
+    background-color: var(--surface-alt);
+    color: var(--ink);
+}
+
+.pixel-slab {
+    display: inline-block;
+    background-color: var(--slab-bg);
+    color: var(--slab-ink);
+    border: 2px solid var(--border-ui);
+    box-shadow: 4px 4px 0 var(--shadow-hard);
+    padding: 0.15em 0.45em;
+    transform: rotate(-1.2deg);
+}
+
+.pixel-checker {
+    height: 16px;
+    width: 100%;
+    background-image: repeating-conic-gradient(var(--checker-a) 0% 25%, var(--checker-b) 0% 50%);
+    background-size: 16px 16px;
+    border-top: 2px solid var(--border-ui);
+    border-bottom: 2px solid var(--border-ui);
+}
+
+.pixel-hatch {
+    background-image: repeating-linear-gradient(
+        -45deg,
+        var(--stripe-a),
+        var(--stripe-a) 6px,
+        var(--stripe-b) 6px,
+        var(--stripe-b) 12px
+    );
+}
+
+.pixel-img {
+    image-rendering: pixelated;
+}
+
+.tabular-idr {
+    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .pixel-btn,
+    .pixel-slab {
+        transition: none !important;
+        transform: none !important;
+    }
 }

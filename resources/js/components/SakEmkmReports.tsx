@@ -1,0 +1,360 @@
+import { useEffect, useState } from 'react';
+
+import { formatIdr } from '../lib/api';
+import type { PeriodSummary, SakEmkmData } from '../types/arthasarva';
+import { PixelCheckIcon, PixelLockIcon } from './PixelIcons';
+
+interface SakEmkmReportsProps {
+    period: PeriodSummary | null;
+    report: SakEmkmData | null;
+    loading: boolean;
+    error: string | null;
+    closing: boolean;
+    onRetry: () => void;
+    onClosePeriod: (periodId: string) => Promise<void>;
+}
+
+export function SakEmkmReports({
+    period,
+    report,
+    loading,
+    error,
+    closing,
+    onRetry,
+    onClosePeriod,
+}: SakEmkmReportsProps) {
+    const [showCloseModal, setShowCloseModal] = useState(false);
+    const [confirmedCheck, setConfirmedCheck] = useState(false);
+
+    useEffect(() => {
+        if (!showCloseModal) {
+            return;
+        }
+        const onKeyDown = (event: KeyboardEvent) => {
+            if (event.key === 'Escape') {
+                setShowCloseModal(false);
+            }
+        };
+        window.addEventListener('keydown', onKeyDown);
+        return () => window.removeEventListener('keydown', onKeyDown);
+    }, [showCloseModal]);
+
+    if (loading) {
+        return (
+            <div className="pixel-panel p-6 font-mono text-sm text-(--muted)">
+                Menghitung Laporan Laba Rugi, Neraca, dan CALK Ringkas SAK EMKM...
+            </div>
+        );
+    }
+
+    if (error) {
+        return (
+            <div className="pixel-panel-strong flex flex-col gap-3 p-6">
+                <p className="font-mono text-sm font-bold text-(--ink)">Gagal Memuat Laporan SAK EMKM</p>
+                <p className="text-sm text-(--muted)">{error}</p>
+                <div>
+                    <button type="button" onClick={onRetry} className="pixel-btn pixel-btn-primary">
+                        Coba Muat Ulang
+                    </button>
+                </div>
+            </div>
+        );
+    }
+
+    if (!report || !period) {
+        return (
+            <div className="pixel-panel p-6">
+                <p className="text-sm text-(--muted)">
+                    Data laporan periode belum tersedia. Muat demo UMKM terlebih dahulu.
+                </p>
+            </div>
+        );
+    }
+
+    const canClose = period.status !== 'CLOSED' && period.pendingProposalsCount === 0 && report.isBalanced;
+
+    return (
+        <div className="flex flex-col gap-6">
+            {/* Period Close Readiness Gate #2 */}
+            <div className="pixel-panel-strong flex flex-col justify-between gap-4 p-5 md:flex-row md:items-center">
+                <div className="flex flex-col gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
+                        <span className="border-2 border-(--border-strong) bg-(--slab-bg) px-2.5 py-0.5 font-mono text-xs font-bold text-(--slab-ink)">
+                            PERIODE {period.periodCode}
+                        </span>
+                        <span className="border border-(--border-ui) px-2.5 py-0.5 font-mono text-xs font-bold text-(--ink)">
+                            STATUS: {period.status}
+                        </span>
+                        <span className="border border-(--border-ui) px-2.5 py-0.5 font-mono text-xs text-(--ink)">
+                            {report.isBalanced ? 'NERACA SEIMBANG' : 'NERACA BELUM SEIMBANG'}
+                        </span>
+                    </div>
+                    <p className="text-sm text-(--muted)">
+                        {period.status === 'CLOSED'
+                            ? `Periode telah dikunci secara permanen pada ${period.closedAt ?? '-'}.`
+                            : period.pendingProposalsCount > 0
+                              ? `Tutup buku ditahan: selesaikan ${period.pendingProposalsCount} proposal tertunda di Antrean HITL terlebih dahulu.`
+                              : 'Semua proposal telah diputuskan dan Neraca seimbang. Siap untuk penguncian Tutup Buku.'}
+                    </p>
+                </div>
+
+                <div>
+                    <button
+                        type="button"
+                        disabled={!canClose || closing}
+                        onClick={() => {
+                            setConfirmedCheck(false);
+                            setShowCloseModal(true);
+                        }}
+                        className="pixel-btn pixel-btn-primary"
+                    >
+                        <PixelLockIcon className="h-4 w-4" />
+                        {period.status === 'CLOSED' ? 'Periode Terkunci (CLOSED)' : 'Tutup Buku Periode (HITL Gate 2)'}
+                    </button>
+                </div>
+            </div>
+
+            {/* 3 Official IAI SAK EMKM Components */}
+            <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
+                {/* 1. Laporan Laba Rugi */}
+                <section className="pixel-panel p-5">
+                    <h3 className="border-b-2 border-(--border-ui) pb-2 font-display text-base font-bold text-(--ink)">
+                        1. LAPORAN LABA RUGI (SAK EMKM)
+                    </h3>
+
+                    <div className="mt-4 flex flex-col gap-4">
+                        <div>
+                            <div className="mb-1.5 font-mono text-xs font-bold text-(--muted)">PENDAPATAN</div>
+                            {report.incomeStatement.revenues.length === 0 ? (
+                                <p className="font-mono text-xs text-(--muted)">Belum ada pendapatan dibukukan.</p>
+                            ) : (
+                                report.incomeStatement.revenues.map((row) => (
+                                    <div
+                                        key={row.code}
+                                        className="flex items-center justify-between border-b border-(--border-subtle) py-1.5 text-sm"
+                                    >
+                                        <span className="font-mono text-xs text-(--ink)">
+                                            {row.code} {row.name}
+                                        </span>
+                                        <span className="tabular-idr font-semibold text-(--ink)">
+                                            {formatIdr(row.balanceIdr)}
+                                        </span>
+                                    </div>
+                                ))
+                            )}
+                        </div>
+
+                        <div>
+                            <div className="mb-1.5 font-mono text-xs font-bold text-(--muted)">BEBAN USAHA</div>
+                            {report.incomeStatement.expenses.length === 0 ? (
+                                <p className="font-mono text-xs text-(--muted)">Belum ada beban dibukukan.</p>
+                            ) : (
+                                report.incomeStatement.expenses.map((row) => (
+                                    <div
+                                        key={row.code}
+                                        className="flex items-center justify-between border-b border-(--border-subtle) py-1.5 text-sm"
+                                    >
+                                        <span className="font-mono text-xs text-(--ink)">
+                                            {row.code} {row.name}
+                                        </span>
+                                        <span className="tabular-idr font-semibold text-(--ink)">
+                                            {formatIdr(row.balanceIdr)}
+                                        </span>
+                                    </div>
+                                ))
+                            )}
+                        </div>
+
+                        <div className="flex items-center justify-between border-t-2 border-(--border-strong) pt-3 font-mono text-sm font-bold text-(--ink)">
+                            <span>LABA / RUGI BERSIH PERIODE</span>
+                            <span className="tabular-idr">{formatIdr(report.incomeStatement.netIncomeIdr)}</span>
+                        </div>
+                    </div>
+                </section>
+
+                {/* 2. Laporan Posisi Keuangan (Neraca) */}
+                <section className="pixel-panel p-5">
+                    <h3 className="border-b-2 border-(--border-ui) pb-2 font-display text-base font-bold text-(--ink)">
+                        2. LAPORAN POSISI KEUANGAN / NERACA
+                    </h3>
+
+                    <div className="mt-4 flex flex-col gap-4">
+                        <div>
+                            <div className="mb-1.5 font-mono text-xs font-bold text-(--muted)">ASET</div>
+                            {report.balanceSheet.assets.map((row) => (
+                                <div
+                                    key={row.code}
+                                    className="flex items-center justify-between border-b border-(--border-subtle) py-1.5 text-sm"
+                                >
+                                    <span className="font-mono text-xs text-(--ink)">
+                                        {row.code} {row.name}
+                                    </span>
+                                    <span className="tabular-idr font-semibold text-(--ink)">
+                                        {formatIdr(row.balanceIdr)}
+                                    </span>
+                                </div>
+                            ))}
+                            <div className="mt-2 flex items-center justify-between font-mono text-xs font-bold text-(--ink)">
+                                <span>TOTAL ASET</span>
+                                <span className="tabular-idr">{formatIdr(report.balanceSheet.totalAssetsIdr)}</span>
+                            </div>
+                        </div>
+
+                        <div>
+                            <div className="mb-1.5 font-mono text-xs font-bold text-(--muted)">
+                                LIABILITAS & EKUITAS
+                            </div>
+                            {report.balanceSheet.liabilities.map((row) => (
+                                <div
+                                    key={row.code}
+                                    className="flex items-center justify-between border-b border-(--border-subtle) py-1.5 text-sm"
+                                >
+                                    <span className="font-mono text-xs text-(--ink)">
+                                        {row.code} {row.name}
+                                    </span>
+                                    <span className="tabular-idr font-semibold text-(--ink)">
+                                        {formatIdr(row.balanceIdr)}
+                                    </span>
+                                </div>
+                            ))}
+                            {report.balanceSheet.equities.map((row) => (
+                                <div
+                                    key={row.code}
+                                    className="flex items-center justify-between border-b border-(--border-subtle) py-1.5 text-sm"
+                                >
+                                    <span className="font-mono text-xs text-(--ink)">
+                                        {row.code} {row.name}
+                                    </span>
+                                    <span className="tabular-idr font-semibold text-(--ink)">
+                                        {formatIdr(row.balanceIdr)}
+                                    </span>
+                                </div>
+                            ))}
+                            <div className="flex items-center justify-between border-b border-(--border-subtle) py-1.5 text-sm">
+                                <span className="font-mono text-xs text-(--ink)">Laba (Rugi) Periode Berjalan</span>
+                                <span className="tabular-idr font-semibold text-(--ink)">
+                                    {formatIdr(report.balanceSheet.currentPeriodNetIncomeIdr)}
+                                </span>
+                            </div>
+                            <div className="mt-2 flex items-center justify-between border-t-2 border-(--border-strong) pt-2 font-mono text-xs font-bold text-(--ink)">
+                                <span>TOTAL LIABILITAS + EKUITAS</span>
+                                <span className="tabular-idr">
+                                    {formatIdr(report.balanceSheet.totalLiabilitiesAndEquityIdr)}
+                                </span>
+                            </div>
+                        </div>
+                    </div>
+                </section>
+            </div>
+
+            {/* 3. Catatan atas Laporan Keuangan (CALK Ringkas) */}
+            <section className="pixel-panel p-5">
+                <h3 className="border-b-2 border-(--border-ui) pb-2 font-display text-base font-bold text-(--ink)">
+                    3. CATATAN ATAS LAPORAN KEUANGAN (CALK RINGKAS)
+                </h3>
+                <div className="mt-3 grid grid-cols-1 gap-2 font-mono text-xs text-(--muted) sm:grid-cols-3">
+                    <div>STANDAR: {report.calkSummary.accountingStandard}</div>
+                    <div>MATA UANG: {report.calkSummary.reportingCurrency}</div>
+                    <div>ENTRI TERBUKU: {report.calkSummary.approvedEntriesCount} JURNAL</div>
+                </div>
+                <ul className="mt-4 flex flex-col gap-2 text-sm text-(--ink)">
+                    {report.calkSummary.notes.map((note) => (
+                        <li key={note} className="border-l-2 border-(--border-strong) pl-3 leading-relaxed">
+                            {note}
+                        </li>
+                    ))}
+                </ul>
+            </section>
+
+            {/* Posted General Ledger */}
+            <section className="pixel-panel p-5">
+                <h3 className="mb-3 border-b-2 border-(--border-ui) pb-2 font-display text-base font-bold text-(--ink)">
+                    BUKU BESAR TERBUKU (APPEND-ONLY JOURNAL ENTRIES)
+                </h3>
+                <div className="overflow-x-auto">
+                    <table className="w-full min-w-[540px] border-collapse text-left text-sm">
+                        <thead>
+                            <tr className="border-b border-(--border-ui) font-mono text-xs text-(--muted)">
+                                <th className="py-2 pr-3">TANGGAL</th>
+                                <th className="py-2 pr-3">MEMO</th>
+                                <th className="py-2 pr-3 text-right">DEBIT (IDR)</th>
+                                <th className="py-2 text-right">KREDIT (IDR)</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            {report.journalEntries.map((entry) => (
+                                <tr key={entry.id} className="border-b border-(--border-subtle)">
+                                    <td className="py-2 pr-3 font-mono text-xs text-(--muted)">{entry.entryDate}</td>
+                                    <td className="py-2 pr-3 text-(--ink)">{entry.memo}</td>
+                                    <td className="tabular-idr py-2 pr-3 text-right font-semibold text-(--ink)">
+                                        {formatIdr(entry.totalDebitIdr)}
+                                    </td>
+                                    <td className="tabular-idr py-2 text-right font-semibold text-(--ink)">
+                                        {formatIdr(entry.totalCreditIdr)}
+                                    </td>
+                                </tr>
+                            ))}
+                        </tbody>
+                    </table>
+                </div>
+            </section>
+
+            {/* HITL Gate #2 Modal */}
+            {showCloseModal && (
+                <div
+                    role="dialog"
+                    aria-modal="true"
+                    aria-label="Konfirmasi Tutup Buku Periode"
+                    className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4"
+                    onClick={() => setShowCloseModal(false)}
+                >
+                    <div
+                        className="pixel-panel-strong flex w-full max-w-lg flex-col gap-4 p-6"
+                        onClick={(event) => event.stopPropagation()}
+                    >
+                        <h4 className="font-display text-lg font-bold text-(--ink)">
+                            HITL Gate 2: Setujui & Kunci Tutup Buku ({period.periodCode})
+                        </h4>
+                        <p className="text-sm leading-relaxed text-(--muted)">
+                            Setelah dikunci menjadi CLOSED, tidak ada entri jurnal baru yang dapat dibukukan ke periode
+                            ini. Pastikan seluruh nominal pada Laba Rugi dan Neraca telah Anda periksa.
+                        </p>
+                        <label className="flex cursor-pointer items-start gap-3 border border-(--border-ui) bg-(--bg) p-3 text-sm text-(--ink)">
+                            <input
+                                type="checkbox"
+                                checked={confirmedCheck}
+                                onChange={(e) => setConfirmedCheck(e.target.checked)}
+                                className="mt-1 h-5 w-5 accent-current"
+                            />
+                            <span>
+                                Saya telah memverifikasi seluruh persetujuan jurnal dan mengonfirmasi penguncian periode{' '}
+                                {period.periodCode}.
+                            </span>
+                        </label>
+                        <div className="flex flex-wrap justify-end gap-3">
+                            <button
+                                type="button"
+                                onClick={() => setShowCloseModal(false)}
+                                className="pixel-btn pixel-btn-secondary"
+                            >
+                                Batal (Esc)
+                            </button>
+                            <button
+                                type="button"
+                                disabled={!confirmedCheck || closing}
+                                onClick={async () => {
+                                    await onClosePeriod(period.id);
+                                    setShowCloseModal(false);
+                                }}
+                                className="pixel-btn pixel-btn-primary"
+                            >
+                                <PixelCheckIcon className="h-4 w-4" />
+                                {closing ? 'Mengunci...' : 'Setujui & Kunci Tutup Buku'}
+                            </button>
+                        </div>
+                    </div>
+                </div>
+            )}
+        </div>
+    );
+}
