@@ -1,13 +1,21 @@
 import { useEffect, useState } from 'react';
 
 import { formatIdr } from '../lib/api';
-import type { AuditLogItem, PeriodSummary, SakEmkmData } from '../types/arthasarva';
+import type {
+    AuditLogItem,
+    FinancialObligationItem,
+    PaymentBatchItem,
+    PeriodSummary,
+    SakEmkmData,
+} from '../types/arthasarva';
 import { PixelCheckIcon, PixelLockIcon } from './PixelIcons';
 
 interface SakEmkmReportsProps {
     period: PeriodSummary | null;
     report: SakEmkmData | null;
     auditLogs: AuditLogItem[];
+    obligations?: FinancialObligationItem[];
+    paymentBatches?: PaymentBatchItem[];
     loading: boolean;
     error: string | null;
     closing: boolean;
@@ -24,6 +32,10 @@ function auditActionLabel(action: AuditLogItem['action']): string {
             return 'Edit & Setujui Draft';
         case 'REJECT_PROPOSAL':
             return 'Tolak Draft Jurnal';
+        case 'EXECUTE_SETTLEMENT':
+            return 'Eksekusi Pembayaran & Pajak 1-Klik';
+        case 'REJECT_SETTLEMENT':
+            return 'Tolak Batch Pembayaran';
         case 'CLOSE_PERIOD':
             return 'Kunci Tutup Buku Periode';
         default:
@@ -35,6 +47,8 @@ export function SakEmkmReports({
     period,
     report,
     auditLogs,
+    obligations = [],
+    paymentBatches = [],
     loading,
     error,
     closing,
@@ -355,6 +369,52 @@ export function SakEmkmReports({
                     </table>
                 </div>
             </section>
+
+            {/* Settled Finance & Tax Execution Proof (NTPN / Bank Ref) */}
+            {paymentBatches.some((b) => b.status === 'EXECUTED') && (
+                <section className="pixel-panel p-5">
+                    <div className="mb-3 flex flex-wrap items-center justify-between gap-2 border-b-2 border-(--border-ui) pb-2">
+                        <h3 className="font-display text-base font-bold text-(--ink)">
+                            BUKTI EKSEKUSI KEUANGAN & PAJAK PERMANEN (NTPN / BANK REF)
+                        </h3>
+                        <span className="pixel-tile-income border px-2 py-0.5 font-mono text-xs font-bold">
+                            TERKONFIRMASI
+                        </span>
+                    </div>
+                    <div className="overflow-x-auto">
+                        <table className="w-full min-w-[540px] border-collapse text-left font-mono text-xs">
+                            <thead>
+                                <tr className="border-b border-(--border-ui) text-(--muted)">
+                                    <th className="py-2 pr-3">REFERENSI</th>
+                                    <th className="py-2 pr-3">PIHAK / JENIS</th>
+                                    <th className="py-2 pr-3">KODE BILLING</th>
+                                    <th className="py-2 pr-3">NTPN / REF BANK</th>
+                                    <th className="py-2 text-right">NOMINAL (IDR)</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                {obligations
+                                    .filter((o) => o.executionStatus === 'SETTLED')
+                                    .map((ob) => (
+                                        <tr key={ob.id} className="border-b border-(--border-subtle) text-(--ink)">
+                                            <td className="py-2 pr-3 font-bold">{ob.externalRef}</td>
+                                            <td className="py-2 pr-3">{ob.counterpartyName}</td>
+                                            <td className="py-2 pr-3 text-(--muted)">{ob.billingCode ?? '-'}</td>
+                                            <td className="py-2 pr-3">
+                                                <span className="pixel-tile-income border px-1.5 py-0.5 font-bold">
+                                                    {ob.settlementRef ?? '-'}
+                                                </span>
+                                            </td>
+                                            <td className="tabular-idr py-2 text-right font-bold">
+                                                {formatIdr(ob.amountIdr)}
+                                            </td>
+                                        </tr>
+                                    ))}
+                            </tbody>
+                        </table>
+                    </div>
+                </section>
+            )}
 
             {/* Accountant Decision & Audit Trail */}
             <section className="pixel-panel p-5">

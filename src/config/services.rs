@@ -57,3 +57,24 @@ pub struct WorkspaceDemo {
     #[env("WORKSPACE_DEMO_RATE_LIMIT_PER_HOUR", default = 20)]
     pub rate_limit_per_hour: u32,
 }
+
+#[derive(Debug, Clone, Section)]
+pub struct Connectors {
+    #[env("FINANCE_API_BASE_URL")]
+    pub finance_api_base_url: Option<String>,
+
+    #[env("FINANCE_API_TOKEN")]
+    pub finance_api_token: Option<String>,
+
+    #[env("TAX_PORTAL_BASE_URL")]
+    pub tax_portal_base_url: Option<String>,
+
+    #[env("TAX_PORTAL_TOKEN")]
+    pub tax_portal_token: Option<String>,
+
+    #[env("APPROVAL_WEBHOOK_URL")]
+    pub approval_webhook_url: Option<String>,
+
+    #[env("MINIMUM_CASH_RESERVE_IDR", default = 2_000_000)]
+    pub minimum_cash_reserve_idr: i64,
+}

@@ -115,6 +115,26 @@ export async function fetchDocumentBlobUrl(url: string, workspaceId: string): Pr
     return URL.createObjectURL(blob);
 }
 
+export async function downloadAuthorizedBlob(url: string, workspaceId: string, filename: string): Promise<void> {
+    const response = await fetch(url, {
+        headers: {
+            'X-Workspace-ID': workspaceId,
+        },
+    });
+    if (!response.ok) {
+        throw new Error('Gagal mengunduh berkas batch pembayaran.');
+    }
+    const blob = await response.blob();
+    const objectUrl = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = objectUrl;
+    link.download = filename;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    URL.revokeObjectURL(objectUrl);
+}
+
 export function formatIdr(amount: number): string {
     const sign = amount < 0 ? '-' : '';
     const abs = Math.abs(Math.trunc(amount));

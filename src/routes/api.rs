@@ -2,7 +2,7 @@ use laravel::http::middleware::Throttle;
 use laravel::prelude::*;
 use serde_json::json;
 
-use crate::http::handlers::{agent_runs, demo, documents, periods, proposals, reports};
+use crate::http::handlers::{agent_runs, demo, documents, periods, proposals, reports, settlements};
 use crate::http::middleware::require_workspace_header;
 
 pub fn routes(route: &mut Router) {
@@ -42,5 +42,22 @@ pub fn routes(route: &mut Router) {
         route.post("/workspaces/{workspace_id}/periods/{period_id}/close", periods::close);
 
         route.get("/workspaces/{workspace_id}/reports/sak-emkm", reports::sak_emkm);
+
+        route.get("/workspaces/{workspace_id}/finance-tax/overview", settlements::overview);
+        route.put(
+            "/workspaces/{workspace_id}/connectors/{system_type}",
+            settlements::update_connector,
+        );
+        route
+            .post("/workspaces/{workspace_id}/settlement-runs", settlements::start_run)
+            .middleware(Throttle::per_hour(30));
+        route.get(
+            "/workspaces/{workspace_id}/payment-batches/{batch_id}/download",
+            settlements::download_batch,
+        );
+        route.post(
+            "/workspaces/{workspace_id}/notifications/{notification_id}/verify",
+            settlements::verify_notification,
+        );
     });
 }

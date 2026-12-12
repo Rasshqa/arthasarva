@@ -182,3 +182,118 @@ export interface SakEmkmData {
     journalEntries: JournalEntryRecord[];
     accounts: AccountRecord[];
 }
+
+export type ConnectorSystemType = 'FINANCE_ERP' | 'TAX_PORTAL';
+export type ConnectorMode = 'SANDBOX' | 'HTTP_WEBHOOK';
+export type ObligationMatchStatus =
+    | 'UNCHECKED'
+    | 'MATCHED_SUFFICIENT'
+    | 'TIGHT_BUFFER'
+    | 'SHORTFALL'
+    | 'DUPLICATE_FLAG';
+export type ObligationExecutionStatus = 'PULLED' | 'BATCHED' | 'PENDING_APPROVAL' | 'SETTLED' | 'REJECTED';
+export type LiquidityStatus = 'SUFFICIENT' | 'TIGHT_BUFFER' | 'SHORTFALL';
+export type PaymentBatchStatus = 'PREPARED' | 'PENDING_APPROVAL' | 'EXECUTED' | 'REJECTED';
+export type NotificationStatus = 'UNREAD_PENDING' | 'VERIFIED_EXECUTED' | 'REJECTED' | 'EXPIRED';
+
+export interface ExternalConnectionItem {
+    id: string;
+    systemType: ConnectorSystemType;
+    providerName: string;
+    mode: ConnectorMode;
+    endpointUrl: string | null;
+    apiTokenHint: string | null;
+    status: 'CONNECTED' | 'ERROR';
+    lastSyncedAt: string | null;
+    metadataJson: Record<string, unknown>;
+}
+
+export interface CashBalanceSnapshot {
+    accountCode: string;
+    accountName: string;
+    balanceIdr: number;
+}
+
+export interface FinancialObligationItem {
+    id: string;
+    sourceSystem: ConnectorSystemType;
+    externalRef: string;
+    category: string;
+    counterpartyName: string;
+    taxCode: string | null;
+    billingCode: string | null;
+    dueDate: string;
+    amountIdr: number;
+    debitAccountCode: string;
+    creditAccountCode: string;
+    balanceMatchStatus: ObligationMatchStatus;
+    executionStatus: ObligationExecutionStatus;
+    settlementRef: string | null;
+}
+
+export interface PaymentBatchItem {
+    id: string;
+    agentRunId: string | null;
+    batchCode: string;
+    preBalanceIdr: number;
+    totalAmountIdr: number;
+    postBalanceIdr: number;
+    liquidityStatus: LiquidityStatus;
+    obligationCount: number;
+    bundleSha256: string;
+    status: PaymentBatchStatus;
+    externalBankRef: string | null;
+    postedJournalEntryId: string | null;
+    executedAt: string | null;
+    createdAt: string | null;
+    downloadUrls: {
+        csv: string;
+        xml: string;
+        taxJson: string;
+    };
+}
+
+export interface ApprovalNotificationItem {
+    id: string;
+    paymentBatchId: string;
+    channel: 'IN_APP' | 'EMAIL' | 'WEBHOOK';
+    recipientLabel: string;
+    title: string;
+    summaryText: string;
+    summaryMetrics: {
+        batchCode?: string;
+        obligationCount?: number;
+        financeCount?: number;
+        taxCount?: number;
+        preBalanceIdr?: number;
+        totalAmountIdr?: number;
+        postBalanceIdr?: number;
+        liquidityStatus?: LiquidityStatus;
+        bundleSha256?: string;
+    };
+    signedVerifyUrl: string;
+    status: NotificationStatus;
+    decidedAt: string | null;
+    decisionChannel: string | null;
+    createdAt: string | null;
+}
+
+export interface FinanceTaxOverviewData {
+    connections: ExternalConnectionItem[];
+    cashBalances: CashBalanceSnapshot[];
+    minimumReserveIdr: number;
+    obligations: FinancialObligationItem[];
+    paymentBatches: PaymentBatchItem[];
+    notifications: ApprovalNotificationItem[];
+}
+
+export interface SettlementVerificationResult {
+    batchCode: string;
+    batchStatus: PaymentBatchStatus;
+    notificationStatus: NotificationStatus;
+    externalBankRef: string | null;
+    postedJournalEntryId: string | null;
+    taxNtpnRefs: Array<[string, string]>;
+    auditLogId: string;
+    replayed: boolean;
+}

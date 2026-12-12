@@ -13,6 +13,7 @@ use crate::models::{
     Account, AccountingPeriod, DocumentStatus, DocumentType, JournalEntry, JournalLine, SourceDocument, Workspace,
 };
 use crate::seeders;
+use crate::services::connectors;
 
 pub const DEFAULT_DEMO_PERIOD_CODE: &str = "2026-12";
 pub const DEFAULT_DEMO_WORKSPACE_NAME: &str = "Toko Kue & Kopi Nusantara (Data Sintetis)";
@@ -140,6 +141,7 @@ pub async fn bootstrap_demo_workspace(workspace_id: Uuid) -> laravel::Result<Boo
     seeders::seed_coa_for_workspace(workspace.id).await?;
     let period = ensure_default_period(workspace.id).await?;
     seed_opening_balance_entry(workspace.id, period.id).await?;
+    connectors::ensure_workspace_connections(workspace.id).await?;
     let documents_count = seed_golden_documents(workspace.id).await?;
 
     Ok(BootstrapResult {

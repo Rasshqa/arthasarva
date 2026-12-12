@@ -148,7 +148,7 @@ async fn all_12_domain_tables_and_workflow_tables_exist_with_bigint_monetary_col
 
 #[laravel::test]
 async fn sak_emkm_coa_seeder_is_idempotent_and_isolated_per_workspace(app: Application) -> laravel::Result<()> {
-    assert!((12..=15).contains(&SAK_EMKM_COA.len()));
+    assert!((12..=16).contains(&SAK_EMKM_COA.len()));
 
     let workspace_a = create!(Workspace {
         name: "Toko Kue Nusantara A",

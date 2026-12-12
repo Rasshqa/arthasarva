@@ -64,6 +64,12 @@ pub const SAK_EMKM_COA: &[StandardAccountSpec] = &[
         normal_balance: NormalBalance::Credit,
     },
     StandardAccountSpec {
+        code: "2103",
+        name: "Utang Pajak (PPh & PPN)",
+        category: AccountCategory::Liability,
+        normal_balance: NormalBalance::Credit,
+    },
+    StandardAccountSpec {
         code: "3101",
         name: "Modal Pemilik",
         category: AccountCategory::Equity,

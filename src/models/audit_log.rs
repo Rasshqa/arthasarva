@@ -13,6 +13,8 @@ pub enum AuditAction {
     EditProposal,
     RejectProposal,
     ClosePeriod,
+    ExecuteSettlement,
+    RejectSettlement,
 }
 
 #[model]

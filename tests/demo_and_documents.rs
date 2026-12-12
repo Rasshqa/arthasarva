@@ -48,7 +48,7 @@ async fn demo_bootstrap_is_idempotent_and_isolated_per_workspace(app: Applicatio
         .assert_created();
 
     let coa_count = Account::query().filter(Account::workspace_id.eq(ws_a)).count().await?;
-    assert_eq!(coa_count, 15);
+    assert_eq!(coa_count, 16);
 
     let opening_entries = JournalEntry::query()
         .filter(JournalEntry::workspace_id.eq(ws_a))

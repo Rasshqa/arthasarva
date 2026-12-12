@@ -2,8 +2,10 @@ import { Head } from '@inertiajs/react';
 import { useCallback, useEffect, useState } from 'react';
 
 import { AgentTechnicalModal, ReconcileProgressStrip } from '../components/AgentPipelineRail';
+import { ConnectorsPanel } from '../components/ConnectorsPanel';
 import { DocumentInbox } from '../components/DocumentInbox';
-import { PixelAlertIcon, PixelPlayIcon, PixelResetIcon } from '../components/PixelIcons';
+import { NotificationGateBanner } from '../components/NotificationGateBanner';
+import { PixelAlertIcon, PixelBellIcon, PixelPlayIcon, PixelResetIcon } from '../components/PixelIcons';
 import { ProposalQueue } from '../components/ProposalQueue';
 import { SakEmkmReports } from '../components/SakEmkmReports';
 import {
@@ -20,11 +22,15 @@ import type {
     AgentRunRecord,
     AuditLogItem,
     BootstrapData,
+    ConnectorMode,
+    ConnectorSystemType,
     DocumentSummary,
+    FinanceTaxOverviewData,
     PeriodSummary,
     ProposalItem,
     ProposedLine,
     SakEmkmData,
+    SettlementVerificationResult,
     ThemeMode,
 } from '../types/arthasarva';
 
@@ -49,6 +55,8 @@ export default function Welcome({ laravelVersion }: WelcomeProps) {
     const [auditLogs, setAuditLogs] = useState<AuditLogItem[]>([]);
     const [periods, setPeriods] = useState<PeriodSummary[]>([]);
     const [sakReport, setSakReport] = useState<SakEmkmData | null>(null);
+    const [financeOverview, setFinanceOverview] = useState<FinanceTaxOverviewData | null>(null);
+    const [settlementRunId, setSettlementRunId] = useState<string | null>(null);
 
     const [agentGoal, setAgentGoal] = useState<string>(DEFAULT_GOAL);
     const [showAdvancedAi, setShowAdvancedAi] = useState<boolean>(false);
@@ -63,6 +71,7 @@ export default function Welcome({ laravelVersion }: WelcomeProps) {
     const [startingRun, setStartingRun] = useState(false);
     const [resetting, setResetting] = useState(false);
     const [submittingProposalId, setSubmittingProposalId] = useState<string | null>(null);
+    const [verifyingNotificationId, setVerifyingNotificationId] = useState<string | null>(null);
     const [closingPeriod, setClosingPeriod] = useState(false);
 
     useEffect(() => {
@@ -70,13 +79,14 @@ export default function Welcome({ laravelVersion }: WelcomeProps) {
     }, [theme]);
 
     const loadWorkspaceData = useCallback(async () => {
-        const [docs, runList, propList, logs, periodList, report] = await Promise.all([
+        const [docs, runList, propList, logs, periodList, report, financeTax] = await Promise.all([
             fetchApi<DocumentSummary[]>(`/api/v1/workspaces/${workspaceId}/documents`, workspaceId),
             fetchApi<AgentRunRecord[]>(`/api/v1/workspaces/${workspaceId}/agent-runs`, workspaceId),
             fetchApi<ProposalItem[]>(`/api/v1/workspaces/${workspaceId}/proposals?pageSize=50`, workspaceId),
             fetchApi<AuditLogItem[]>(`/api/v1/workspaces/${workspaceId}/audit-logs`, workspaceId),
             fetchApi<PeriodSummary[]>(`/api/v1/workspaces/${workspaceId}/periods`, workspaceId),
             fetchApi<SakEmkmData>(`/api/v1/workspaces/${workspaceId}/reports/sak-emkm?periodCode=2026-12`, workspaceId),
+            fetchApi<FinanceTaxOverviewData>(`/api/v1/workspaces/${workspaceId}/finance-tax/overview`, workspaceId),
         ]);
 
         setDocuments(docs);
@@ -84,6 +94,7 @@ export default function Welcome({ laravelVersion }: WelcomeProps) {
         setAuditLogs(logs);
         setPeriods(periodList);
         setSakReport(report);
+        setFinanceOverview(financeTax);
 
         if (runList.length > 0) {
             const latest = await fetchApi<AgentRunDetail>(
@@ -114,13 +125,24 @@ export default function Welcome({ laravelVersion }: WelcomeProps) {
 
     useEffect(() => {
         void initializeWorkspace();
+        if (typeof window !== 'undefined') {
+            const params = new URLSearchParams(window.location.search);
+            const verifiedBatch = params.get('verified_batch');
+            if (verifiedBatch) {
+                setActiveStep(3);
+                setBanner({
+                    kind: 'info',
+                    text: `Verifikasi 1-klik berhasil! Batch ${verifiedBatch} telah dieksekusi permanen & dibukukan.`,
+                });
+            }
+        }
     }, [initializeWorkspace]);
 
-    // 1.5s visibility-aware polling while AI reconciliation is running
-    const activeRunId = activeRunDetail?.run.id ?? null;
+    // 1.5s visibility-aware polling while AI workflows are running
+    const activeRunId = settlementRunId ?? activeRunDetail?.run.id ?? null;
     const activeRunStatus = activeRunDetail?.run.status ?? null;
     useEffect(() => {
-        if (!activeRunId || (activeRunStatus !== 'QUEUED' && activeRunStatus !== 'RUNNING')) {
+        if (!activeRunId || (!settlementRunId && activeRunStatus !== 'QUEUED' && activeRunStatus !== 'RUNNING')) {
             return;
         }
         const timer = window.setInterval(async () => {
@@ -134,12 +156,13 @@ export default function Welcome({ laravelVersion }: WelcomeProps) {
                 );
                 setActiveRunDetail(detail);
                 if (detail.run.status !== 'QUEUED' && detail.run.status !== 'RUNNING') {
+                    setSettlementRunId(null);
                     await loadWorkspaceData();
                     if (detail.run.status === 'AWAITING_HUMAN') {
                         setActiveStep(2);
                         setBanner({
                             kind: 'info',
-                            text: 'AI selesai memeriksa dokumen. Silakan tinjau setiap draft jurnal di Langkah 2 sebelum masuk buku besar.',
+                            text: 'Agen AI berhenti di Gerbang Persetujuan! Notifikasi 1-klik & draft jurnal siap ditinjau di Langkah 2.',
                         });
                     }
                 }
@@ -149,7 +172,7 @@ export default function Welcome({ laravelVersion }: WelcomeProps) {
         }, 1500);
 
         return () => window.clearInterval(timer);
-    }, [activeRunId, activeRunStatus, loadWorkspaceData, workspaceId]);
+    }, [activeRunId, activeRunStatus, loadWorkspaceData, settlementRunId, workspaceId]);
 
     const handleUploadFiles = async (files: FileList | null) => {
         if (!files || files.length === 0) {
@@ -195,6 +218,70 @@ export default function Welcome({ laravelVersion }: WelcomeProps) {
         }
     };
 
+    const handleUpdateConnector = async (
+        systemType: ConnectorSystemType,
+        mode: ConnectorMode,
+        endpointUrl?: string,
+    ) => {
+        try {
+            await fetchApi(`/api/v1/workspaces/${workspaceId}/connectors/${systemType}`, workspaceId, {
+                method: 'PUT',
+                body: JSON.stringify({
+                    mode,
+                    endpointUrl: endpointUrl?.trim() ? endpointUrl.trim() : null,
+                }),
+            });
+            await loadWorkspaceData();
+            setBanner({
+                kind: 'info',
+                text: `Konfigurasi konektor ${systemType === 'FINANCE_ERP' ? 'Keuangan Perusahaan' : 'Portal Pajak DJP'} diperbarui.`,
+            });
+        } catch (err) {
+            setBanner({
+                kind: 'error',
+                text: err instanceof Error ? err.message : 'Gagal memperbarui konektor.',
+            });
+            throw err;
+        }
+    };
+
+    const handleVerifyNotification = async (notificationId: string, action: 'VERIFY_AND_EXECUTE' | 'REJECT') => {
+        setVerifyingNotificationId(notificationId);
+        setBanner(null);
+        try {
+            const res = await fetchApi<SettlementVerificationResult>(
+                `/api/v1/workspaces/${workspaceId}/notifications/${notificationId}/verify`,
+                workspaceId,
+                {
+                    method: 'POST',
+                    headers: {
+                        'Idempotency-Key': newIdempotencyKey(`verify-${action.toLowerCase()}`),
+                    },
+                    body: JSON.stringify({ action }),
+                },
+            );
+            await loadWorkspaceData();
+            if (action === 'VERIFY_AND_EXECUTE') {
+                setBanner({
+                    kind: 'info',
+                    text: `Eksekusi permanen selesai! Batch ${res.batchCode} tercatat (${res.externalBankRef ?? 'OK'}) & siap diaudit di Langkah 3.`,
+                });
+            } else {
+                setBanner({
+                    kind: 'info',
+                    text: `Batch ${res.batchCode} ditolak di gerbang HITL. Tidak ada dana keluar atau jurnal berubah.`,
+                });
+            }
+        } catch (err) {
+            setBanner({
+                kind: 'error',
+                text: err instanceof Error ? err.message : 'Gagal memverifikasi notifikasi 1-klik.',
+            });
+        } finally {
+            setVerifyingNotificationId(null);
+        }
+    };
+
     const handleStartReconciliation = async () => {
         setStartingRun(true);
         setBanner(null);
@@ -207,20 +294,34 @@ export default function Welcome({ laravelVersion }: WelcomeProps) {
                 headers['X-LLM-API-Key'] = trimmedKey;
             }
 
-            const started = await fetchApi<{ runId: string }>(
-                `/api/v1/workspaces/${workspaceId}/agent-runs`,
-                workspaceId,
-                {
+            const [settlementStarted, reconcileStarted] = await Promise.all([
+                fetchApi<{ agentRunId?: string | null }>(
+                    `/api/v1/workspaces/${workspaceId}/settlement-runs`,
+                    workspaceId,
+                    {
+                        method: 'POST',
+                        headers: { 'Idempotency-Key': newIdempotencyKey('settlement-run') },
+                        body: JSON.stringify({
+                            periodCode: '2026-12',
+                        }),
+                    },
+                ),
+                fetchApi<{ runId: string }>(`/api/v1/workspaces/${workspaceId}/agent-runs`, workspaceId, {
                     method: 'POST',
                     headers,
                     body: JSON.stringify({
                         periodCode: '2026-12',
                         goal: agentGoal.trim() || DEFAULT_GOAL,
                     }),
-                },
-            );
+                }),
+            ]);
+
+            const trackedRunId = settlementStarted.agentRunId ?? reconcileStarted.runId;
+            if (settlementStarted.agentRunId) {
+                setSettlementRunId(settlementStarted.agentRunId);
+            }
             const detail = await fetchApi<AgentRunDetail>(
-                `/api/v1/workspaces/${workspaceId}/agent-runs/${started.runId}`,
+                `/api/v1/workspaces/${workspaceId}/agent-runs/${trackedRunId}`,
                 workspaceId,
             );
             setActiveRunDetail(detail);
@@ -229,18 +330,18 @@ export default function Welcome({ laravelVersion }: WelcomeProps) {
                 setActiveStep(2);
                 setBanner({
                     kind: 'info',
-                    text: 'AI selesai memeriksa dokumen. Silakan tinjau setiap draft jurnal di Langkah 2.',
+                    text: 'Agen AI selesai menarik kewajiban ERP & Pajak, mencocokkan saldo kas, dan berhenti di Gerbang 1-Klik.',
                 });
             } else {
                 setBanner({
                     kind: 'info',
-                    text: 'Asisten AI sedang membaca nota & mencocokkan mutasi bank Anda...',
+                    text: 'Agen AI sedang menarik kewajiban ERP & Pajak, mencocokkan saldo kas, serta memeriksa dokumen...',
                 });
             }
         } catch (err) {
             setBanner({
                 kind: 'error',
-                text: err instanceof Error ? err.message : 'Gagal memulai rekonsiliasi AI.',
+                text: err instanceof Error ? err.message : 'Gagal memulai eksekusi agen otonom.',
             });
         } finally {
             setStartingRun(false);
@@ -331,7 +432,10 @@ export default function Welcome({ laravelVersion }: WelcomeProps) {
         }
     };
 
-    const pendingCount = proposals.filter((p) => p.status === 'PENDING_REVIEW').length;
+    const pendingProposalsCount = proposals.filter((p) => p.status === 'PENDING_REVIEW').length;
+    const pendingNotificationsCount =
+        financeOverview?.notifications.filter((n) => n.status === 'UNREAD_PENDING').length ?? 0;
+    const pendingCount = pendingProposalsCount + pendingNotificationsCount;
     const activePeriod = periods[0] ?? null;
 
     return (
@@ -361,6 +465,17 @@ export default function Welcome({ laravelVersion }: WelcomeProps) {
                         </div>
 
                         <div className="flex flex-wrap items-center gap-2">
+                            {pendingNotificationsCount > 0 && (
+                                <button
+                                    type="button"
+                                    onClick={() => setActiveStep(2)}
+                                    className="pixel-btn pixel-btn-assets px-3 py-2 text-xs"
+                                >
+                                    <PixelBellIcon className="h-3.5 w-3.5" />
+                                    Notifikasi 1-Klik ({pendingNotificationsCount})
+                                </button>
+                            )}
+
                             <button
                                 type="button"
                                 onClick={() => setShowTechnicalModal(true)}
@@ -512,12 +627,13 @@ export default function Welcome({ laravelVersion }: WelcomeProps) {
                                         LANGKAH 1 DARI 3
                                     </div>
                                     <h1 className="font-display text-xl font-bold text-(--ink) sm:text-2xl">
-                                        Cocokkan Foto Nota & Mutasi Bank dengan AI
+                                        Otomasi Keuangan, Pajak DJP & Rekonsiliasi AI
                                     </h1>
                                     <p className="text-sm leading-relaxed text-(--muted)">
-                                        Kami sudah menyiapkan 4 nota belanja dan 1 file mutasi rekening contoh di bawah.
-                                        Anda bisa langsung menekan tombol biru untuk melihat AI mencari selisih dan
-                                        membuat draft jurnal, atau unggah berkas Anda sendiri.
+                                        Agen AI menarik kewajiban dari sistem keuangan perusahaan & portal pajak resmi,
+                                        mencocokkannya dengan saldo kas, menyiapkan berkas pembayaran CSV/ISO
+                                        20022/Billing, lalu berhenti di gerbang notifikasi 1-klik sebelum eksekusi
+                                        permanen.
                                     </p>
                                 </div>
 
@@ -529,19 +645,25 @@ export default function Welcome({ laravelVersion }: WelcomeProps) {
                                         className="pixel-btn pixel-btn-primary"
                                     >
                                         <PixelPlayIcon className="h-4 w-4" />
-                                        {startingRun ? 'Sedang Memeriksa...' : 'Jalankan Rekonsiliasi AI'}
+                                        {startingRun ? 'Agen Bekerja...' : 'Jalankan Agen AI Otonom'}
                                     </button>
-                                    {proposals.length > 0 && (
+                                    {(proposals.length > 0 || (financeOverview?.notifications.length ?? 0) > 0) && (
                                         <button
                                             type="button"
                                             onClick={() => setActiveStep(2)}
                                             className="pixel-btn pixel-btn-secondary"
                                         >
-                                            Lanjut ke Langkah 2 ({pendingCount})
+                                            Lanjut ke Gerbang 1-Klik ({pendingCount})
                                         </button>
                                     )}
                                 </div>
                             </div>
+
+                            <ConnectorsPanel
+                                overview={financeOverview}
+                                loading={loadingWorkspace}
+                                onUpdateConnector={handleUpdateConnector}
+                            />
 
                             <ReconcileProgressStrip
                                 runDetail={activeRunDetail}
@@ -633,11 +755,19 @@ export default function Welcome({ laravelVersion }: WelcomeProps) {
                                 <button
                                     type="button"
                                     onClick={() => setActiveStep(3)}
-                                    className="pixel-btn pixel-btn-secondary shrink-0 text-xs"
+                                    className="pixel-btn pixel-btn-secondary max-w-full whitespace-normal text-center text-xs"
                                 >
                                     Lihat Laporan Sementara (Langkah 3)
                                 </button>
                             </div>
+
+                            <NotificationGateBanner
+                                workspaceId={workspaceId}
+                                notifications={financeOverview?.notifications ?? []}
+                                paymentBatches={financeOverview?.paymentBatches ?? []}
+                                verifyingId={verifyingNotificationId}
+                                onVerifyNotification={handleVerifyNotification}
+                            />
 
                             <ProposalQueue
                                 workspaceId={workspaceId}
@@ -683,6 +813,8 @@ export default function Welcome({ laravelVersion }: WelcomeProps) {
                                 period={activePeriod}
                                 report={sakReport}
                                 auditLogs={auditLogs}
+                                obligations={financeOverview?.obligations ?? []}
+                                paymentBatches={financeOverview?.paymentBatches ?? []}
                                 loading={loadingWorkspace}
                                 error={workspaceError}
                                 closing={closingPeriod}

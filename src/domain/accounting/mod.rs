@@ -2,6 +2,8 @@
 //! SHA-256 deduplication, strict adjacent-digit transposition detection, and
 //! 3-component SAK EMKM aggregation). Zero HTTP or database dependencies.
 
+pub mod settlement;
+
 use std::collections::{HashMap, HashSet};
 
 use serde::{Deserialize, Serialize};

@@ -99,3 +99,31 @@ export function PixelResetIcon({ className = 'h-4 w-4' }: IconProps) {
         </svg>
     );
 }
+
+export function PixelBellIcon({ className = 'h-4 w-4' }: IconProps) {
+    return (
+        <svg
+            viewBox="0 0 16 16"
+            fill="currentColor"
+            shapeRendering="crispEdges"
+            className={className}
+            aria-hidden="true"
+        >
+            <path d="M7 1h2v2H7V1zM5 3h6v2H5V3zM4 5h8v5H4V5zM2 10h12v2H2v-2zm4 3h4v2H6v-2z" />
+        </svg>
+    );
+}
+
+export function PixelLinkIcon({ className = 'h-4 w-4' }: IconProps) {
+    return (
+        <svg
+            viewBox="0 0 16 16"
+            fill="currentColor"
+            shapeRendering="crispEdges"
+            className={className}
+            aria-hidden="true"
+        >
+            <path d="M2 5h5v2H4v4h3v2H2V5zm7-2h5v8H9V9h3V5H9V3zm-3 4h4v2H6V7z" />
+        </svg>
+    );
+}
