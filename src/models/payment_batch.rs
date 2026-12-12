@@ -19,6 +19,7 @@ pub enum LiquidityStatus {
 pub enum PaymentBatchStatus {
     Prepared,
     PendingApproval,
+    Executing,
     Executed,
     Rejected,
 }

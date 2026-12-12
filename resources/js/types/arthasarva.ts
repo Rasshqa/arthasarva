@@ -193,8 +193,9 @@ export type ObligationMatchStatus =
     | 'DUPLICATE_FLAG';
 export type ObligationExecutionStatus = 'PULLED' | 'BATCHED' | 'PENDING_APPROVAL' | 'SETTLED' | 'REJECTED';
 export type LiquidityStatus = 'SUFFICIENT' | 'TIGHT_BUFFER' | 'SHORTFALL';
-export type PaymentBatchStatus = 'PREPARED' | 'PENDING_APPROVAL' | 'EXECUTED' | 'REJECTED';
+export type PaymentBatchStatus = 'PREPARED' | 'PENDING_APPROVAL' | 'EXECUTING' | 'EXECUTED' | 'REJECTED';
 export type NotificationStatus = 'UNREAD_PENDING' | 'VERIFIED_EXECUTED' | 'REJECTED' | 'EXPIRED';
+export type ApprovalVerifyLinkState = 'VALID' | 'EXPIRED' | 'INVALID_SIGNATURE' | 'NOT_FOUND';
 
 export interface ExternalConnectionItem {
     id: string;
@@ -275,6 +276,8 @@ export interface ApprovalNotificationItem {
     status: NotificationStatus;
     decidedAt: string | null;
     decisionChannel: string | null;
+    approverLabel?: string | null;
+    decisionNote?: string | null;
     createdAt: string | null;
 }
 
@@ -295,5 +298,7 @@ export interface SettlementVerificationResult {
     postedJournalEntryId: string | null;
     taxNtpnRefs: Array<[string, string]>;
     auditLogId: string;
+    approverLabel?: string | null;
+    decisionNote?: string | null;
     replayed: boolean;
 }

@@ -1,11 +1,13 @@
 use std::collections::{BTreeMap, HashSet};
 
-use laravel::db;
+use laravel::db::{self, col, values};
 use laravel::http::header;
+use laravel::inertia::{self, props};
 use laravel::model::{create, update};
 use laravel::prelude::*;
 use laravel::str::{self, Uuid};
-use laravel::time::Timestamp;
+use laravel::time::{Timestamp, ToSpan};
+use laravel::url;
 use laravel::workflow;
 use serde::Deserialize;
 use serde_json::json;
@@ -51,6 +53,17 @@ pub enum VerificationAction {
 pub struct VerifyNotificationBody {
     pub action: VerificationAction,
     pub reason: Option<String>,
+    pub approver_label: Option<String>,
+    pub decision_note: Option<String>,
+}
+
+#[derive(Debug, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct OneClickVerifyBody {
+    pub action: Option<VerificationAction>,
+    pub reason: Option<String>,
+    pub approver_label: Option<String>,
+    pub decision_note: Option<String>,
 }
 
 #[laravel::query]
@@ -230,6 +243,8 @@ pub async fn overview(Params(workspace_id): Params<Uuid>, request: Request) -> R
                 "status": n.status,
                 "decidedAt": n.decided_at.map(|ts| ts.to_string()),
                 "decisionChannel": n.decision_channel,
+                "approverLabel": n.approver_label,
+                "decisionNote": n.decision_note,
                 "createdAt": n.created_at.map(|ts| ts.to_string()),
             })
         })
@@ -492,7 +507,188 @@ pub async fn download_batch(
         }
     };
 
-    match query.format.to_ascii_lowercase().as_str() {
+    batch_download_response(batch, &query.format)
+}
+
+pub async fn show_one_click_page(Params(notification_id): Params<Uuid>, request: Request) -> Response {
+    let notification = match ApprovalNotification::find(notification_id).await {
+        Ok(Some(n)) => n,
+        Ok(None) => {
+            return (
+                StatusCode::NOT_FOUND,
+                inertia::render("ApprovalVerify", props! { linkState => "NOT_FOUND" }),
+            )
+                .into_response();
+        }
+        Err(err) => {
+            laravel::report(err);
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                inertia::render("ApprovalVerify", props! { linkState => "NOT_FOUND" }),
+            )
+                .into_response();
+        }
+    };
+
+    let batch = match PaymentBatch::find(notification.payment_batch_id).await {
+        Ok(Some(b)) => b,
+        Ok(None) => {
+            return (
+                StatusCode::NOT_FOUND,
+                inertia::render("ApprovalVerify", props! { linkState => "NOT_FOUND" }),
+            )
+                .into_response();
+        }
+        Err(err) => {
+            laravel::report(err);
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                inertia::render("ApprovalVerify", props! { linkState => "NOT_FOUND" }),
+            )
+                .into_response();
+        }
+    };
+
+    let obligations = match load_batch_obligations(notification.workspace_id, &batch).await {
+        Ok(rows) => rows,
+        Err(resp) => return resp,
+    };
+
+    let checksum_valid = verify_bundle_sha256(
+        &batch.bundle_sha256,
+        &batch.batch_code,
+        &batch.csv_payload,
+        &batch.iso20022_xml,
+        &batch.tax_ebilling_json,
+    );
+
+    let tax_ntpn_refs: Vec<(String, String)> = obligations
+        .iter()
+        .filter(|ob| ob.source_system == ConnectorSystemType::TaxPortal)
+        .filter_map(|ob| {
+            ob.settlement_ref
+                .as_ref()
+                .map(|ntpn| (ob.external_ref.clone(), ntpn.clone()))
+        })
+        .collect();
+
+    let ob_items: Vec<_> = obligations
+        .into_iter()
+        .map(|o| {
+            json!({
+                "id": o.id,
+                "sourceSystem": o.source_system,
+                "externalRef": o.external_ref,
+                "category": o.category,
+                "counterpartyName": o.counterparty_name,
+                "taxCode": o.tax_code,
+                "billingCode": o.billing_code,
+                "dueDate": o.due_date.to_string(),
+                "amountIdr": o.amount_idr,
+                "debitAccountCode": o.debit_account_code,
+                "creditAccountCode": o.credit_account_code,
+                "balanceMatchStatus": o.balance_match_status,
+                "executionStatus": o.execution_status,
+                "settlementRef": o.settlement_ref,
+            })
+        })
+        .collect();
+
+    let csv_url = signed_download_path(notification_id, "csv");
+    let xml_url = signed_download_path(notification_id, "xml");
+    let tax_json_url = signed_download_path(notification_id, "tax_json");
+    let verify_post_url = relative_approval_path(&request.full_url());
+
+    inertia::render(
+        "ApprovalVerify",
+        props! {
+            linkState => "VALID",
+            checksumValid => checksum_valid,
+            verifyPostUrl => verify_post_url,
+            notification => json!({
+                "id": notification.id,
+                "paymentBatchId": notification.payment_batch_id,
+                "channel": notification.channel,
+                "recipientLabel": notification.recipient_label,
+                "title": notification.title,
+                "summaryText": notification.summary_text,
+                "summaryMetrics": notification.summary_metrics,
+                "status": notification.status,
+                "decidedAt": notification.decided_at.map(|ts| ts.to_string()),
+                "decisionChannel": notification.decision_channel,
+                "approverLabel": notification.approver_label,
+                "decisionNote": notification.decision_note,
+                "createdAt": notification.created_at.map(|ts| ts.to_string()),
+            }),
+            batch => json!({
+                "id": batch.id,
+                "batchCode": batch.batch_code,
+                "preBalanceIdr": batch.pre_balance_idr,
+                "totalAmountIdr": batch.total_amount_idr,
+                "postBalanceIdr": batch.post_balance_idr,
+                "liquidityStatus": batch.liquidity_status,
+                "obligationCount": batch.obligation_count,
+                "bundleSha256": batch.bundle_sha256,
+                "status": batch.status,
+                "externalBankRef": batch.external_bank_ref,
+                "postedJournalEntryId": batch.posted_journal_entry_id,
+                "executedAt": batch.executed_at.map(|ts| ts.to_string()),
+                "createdAt": batch.created_at.map(|ts| ts.to_string()),
+            }),
+            obligations => ob_items,
+            taxNtpnRefs => tax_ntpn_refs,
+            downloadUrls => json!({
+                "csv": csv_url,
+                "xml": xml_url,
+                "taxJson": tax_json_url,
+            }),
+        },
+    )
+    .into_response()
+}
+
+pub async fn one_click_download(
+    Params(notification_id): Params<Uuid>,
+    Query(query): Query<BatchDownloadQuery>,
+) -> Response {
+    let notification = match ApprovalNotification::find(notification_id).await {
+        Ok(Some(n)) => n,
+        Ok(None) => {
+            return ApiError::not_found("NOTIFICATION_NOT_FOUND", "Notifikasi persetujuan tidak ditemukan.")
+                .into_response();
+        }
+        Err(err) => {
+            laravel::report(err);
+            return ApiError::new(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "NOTIFICATION_LOAD_FAILED",
+                "Gagal memuat notifikasi.",
+            )
+            .into_response();
+        }
+    };
+
+    let batch = match PaymentBatch::find(notification.payment_batch_id).await {
+        Ok(Some(b)) => b,
+        Ok(None) => {
+            return ApiError::not_found("BATCH_NOT_FOUND", "Berkas batch pembayaran tidak ditemukan.").into_response();
+        }
+        Err(err) => {
+            laravel::report(err);
+            return ApiError::new(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "BATCH_LOAD_FAILED",
+                "Gagal memuat berkas batch pembayaran.",
+            )
+            .into_response();
+        }
+    };
+
+    batch_download_response(batch, &query.format)
+}
+
+fn batch_download_response(batch: PaymentBatch, format: &str) -> Response {
+    match format.to_ascii_lowercase().as_str() {
         "xml" => {
             let disposition = format!("attachment; filename=\"{}-pain001.xml\"", batch.batch_code);
             (
@@ -536,6 +732,26 @@ pub async fn download_batch(
     }
 }
 
+fn signed_download_path(notification_id: Uuid, format: &str) -> String {
+    url::temporary_signed_route(
+        one_click_download,
+        24.hours(),
+        [
+            ("notification_id", notification_id.to_string()),
+            ("format", format.to_owned()),
+        ],
+    )
+    .map(|full| relative_approval_path(&full))
+    .unwrap_or_default()
+}
+
+fn relative_approval_path(full_url: &str) -> String {
+    full_url
+        .find("/approvals/")
+        .map(|idx| full_url[idx..].to_owned())
+        .unwrap_or_else(|| full_url.to_owned())
+}
+
 pub async fn verify_notification(
     Params((workspace_id, notification_id)): Params<(Uuid, Uuid)>,
     request: Request,
@@ -573,9 +789,12 @@ pub async fn verify_notification(
         Some(workspace.id),
         notification_id,
         body.action,
+        Some(&idempotency_key),
         &idempotency_key,
         "IN_APP_ONE_CLICK",
         body.reason.as_deref(),
+        body.approver_label.as_deref(),
+        body.decision_note.as_deref(),
     )
     .await
     {
@@ -584,19 +803,36 @@ pub async fn verify_notification(
     }
 }
 
-/// Cryptographically signed 1-click verification web endpoint (protected by `ValidateSignature`).
+/// Cryptographically signed 1-click verification POST endpoint (protected by `ValidateSignature`).
 pub async fn one_click_verify(Params(notification_id): Params<Uuid>, request: Request) -> Response {
-    let wants_json = request.header("accept").is_some_and(|h| h.contains("application/json"));
+    let is_inertia = request.header("x-inertia").is_some();
+    let wants_json = !is_inertia && request.header("accept").is_some_and(|h| h.contains("application/json"));
+    let redirect_path = relative_approval_path(&request.full_url());
 
-    let idempotency_key = format!("signed-one-click-{notification_id}");
+    let body: OneClickVerifyBody = request
+        .content()
+        .and_then(|raw| serde_json::from_slice(raw).ok())
+        .unwrap_or_default();
+    let action = body.action.unwrap_or(VerificationAction::VerifyAndExecute);
+    let explicit_idempotency = request
+        .header("idempotency-key")
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned);
+    let audit_idempotency_key = explicit_idempotency
+        .clone()
+        .unwrap_or_else(|| format!("signed-one-click-{notification_id}-{}", str::uuid().simple()));
 
     match execute_notification_decision(
         None,
         notification_id,
-        VerificationAction::VerifyAndExecute,
-        &idempotency_key,
+        action,
+        explicit_idempotency.as_deref(),
+        &audit_idempotency_key,
         "SIGNED_ONE_CLICK_LINK",
-        None,
+        body.reason.as_deref(),
+        body.approver_label.as_deref(),
+        body.decision_note.as_deref(),
     )
     .await
     {
@@ -604,10 +840,31 @@ pub async fn one_click_verify(Params(notification_id): Params<Uuid>, request: Re
             if wants_json {
                 api_ok(outcome.to_json())
             } else {
-                Redirect::to(format!("/?verified_batch={}", outcome.batch_code)).into_response()
+                let message = match outcome.batch_status {
+                    PaymentBatchStatus::Rejected => {
+                        format!("Batch {} ditolak dan dicatat ke log audit.", outcome.batch_code)
+                    }
+                    _ => format!(
+                        "Batch {} berhasil dieksekusi permanen ({}).",
+                        outcome.batch_code,
+                        outcome.external_bank_ref.as_deref().unwrap_or("OK")
+                    ),
+                };
+                let _ = inertia::flash("toast", message);
+                Redirect::to(redirect_path).status(303).into_response()
             }
         }
-        Err(err_resp) => err_resp,
+        Err(err_resp) => {
+            if is_inertia {
+                let _ = inertia::flash(
+                    "error",
+                    "Keputusan gagal diproses atau batch telah diputuskan sebelumnya.",
+                );
+                Redirect::to(redirect_path).status(303).into_response()
+            } else {
+                err_resp
+            }
+        }
     }
 }
 
@@ -619,6 +876,8 @@ struct SettlementOutcome {
     posted_journal_entry_id: Option<Uuid>,
     tax_ntpn_refs: Vec<(String, String)>,
     audit_log_id: Uuid,
+    approver_label: Option<String>,
+    decision_note: Option<String>,
     replayed: bool,
 }
 
@@ -632,107 +891,29 @@ impl SettlementOutcome {
             "postedJournalEntryId": self.posted_journal_entry_id,
             "taxNtpnRefs": self.tax_ntpn_refs,
             "auditLogId": self.audit_log_id,
+            "approverLabel": self.approver_label,
+            "decisionNote": self.decision_note,
             "replayed": self.replayed,
         })
     }
 }
 
-async fn execute_notification_decision(
-    scoped_workspace_id: Option<Uuid>,
-    notification_id: Uuid,
-    action: VerificationAction,
-    idempotency_key: &str,
-    decision_channel: &str,
-    reason: Option<&str>,
-) -> Result<SettlementOutcome, Response> {
-    let mut notification = match ApprovalNotification::find(notification_id).await {
-        Ok(Some(n)) => n,
-        Ok(None) => {
-            return Err(
-                ApiError::not_found("NOTIFICATION_NOT_FOUND", "Notifikasi persetujuan tidak ditemukan.")
-                    .into_response(),
-            );
-        }
-        Err(err) => {
-            laravel::report(err);
-            return Err(ApiError::new(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                "NOTIFICATION_LOAD_FAILED",
-                "Gagal memuat notifikasi.",
-            )
-            .into_response());
-        }
-    };
+enum ClaimResult {
+    Replayed(Box<SettlementOutcome>),
+    Claimed {
+        notification: Box<ApprovalNotification>,
+        batch: Box<PaymentBatch>,
+    },
+}
 
-    if let Some(expected_ws) = scoped_workspace_id
-        && notification.workspace_id != expected_ws
-    {
-        return Err(
-            ApiError::forbidden("WORKSPACE_MISMATCH", "Notifikasi bukan milik workspace aktif.").into_response(),
-        );
-    }
+fn normalize_optional_text(raw: Option<&str>) -> Option<String> {
+    raw.map(str::trim).filter(|s| !s.is_empty()).map(str::to_owned)
+}
 
-    let workspace_id = notification.workspace_id;
-
-    // Idempotent replay check before touching anything.
-    if let Ok(Some(existing_audit)) = AuditLog::query()
-        .filter(AuditLog::workspace_id.eq(workspace_id) & AuditLog::idempotency_key.eq(idempotency_key))
-        .first()
-        .await
-    {
-        let batch = PaymentBatch::find(notification.payment_batch_id).await.ok().flatten();
-        return Ok(SettlementOutcome {
-            batch_code: batch.as_ref().map(|b| b.batch_code.clone()).unwrap_or_default(),
-            batch_status: batch.as_ref().map(|b| b.status).unwrap_or(PaymentBatchStatus::Executed),
-            notification_status: notification.status,
-            external_bank_ref: batch.as_ref().and_then(|b| b.external_bank_ref.clone()),
-            posted_journal_entry_id: batch.as_ref().and_then(|b| b.posted_journal_entry_id),
-            tax_ntpn_refs: Vec::new(),
-            audit_log_id: existing_audit.id,
-            replayed: true,
-        });
-    }
-
-    let mut batch = match PaymentBatch::find(notification.payment_batch_id).await {
-        Ok(Some(b)) => b,
-        Ok(None) => {
-            return Err(
-                ApiError::not_found("BATCH_NOT_FOUND", "Batch pembayaran terkait tidak ditemukan.").into_response(),
-            );
-        }
-        Err(err) => {
-            laravel::report(err);
-            return Err(ApiError::new(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                "BATCH_LOAD_FAILED",
-                "Gagal memuat batch pembayaran.",
-            )
-            .into_response());
-        }
-    };
-
-    if notification.status != NotificationStatus::UnreadPending || batch.status != PaymentBatchStatus::PendingApproval {
-        return Err(ApiError::conflict(
-            "ALREADY_DECIDED",
-            "Notifikasi verifikasi ini sudah diputuskan sebelumnya dan tidak dapat dieksekusi ulang.",
-        )
-        .into_response());
-    }
-
-    if !verify_bundle_sha256(
-        &batch.bundle_sha256,
-        &batch.batch_code,
-        &batch.csv_payload,
-        &batch.iso20022_xml,
-        &batch.tax_ebilling_json,
-    ) {
-        return Err(ApiError::conflict(
-            "BUNDLE_CHECKSUM_MISMATCH",
-            "Checksum SHA-256 berkas pembayaran berubah sejak tahap persiapan. Eksekusi dibatalkan demi keamanan audit.",
-        )
-        .into_response());
-    }
-
+async fn load_batch_obligations(
+    workspace_id: Uuid,
+    batch: &PaymentBatch,
+) -> Result<Vec<FinancialObligation>, Response> {
     let included_ids: HashSet<Uuid> = batch
         .tax_ebilling_json
         .get("obligationIds")
@@ -742,8 +923,9 @@ async fn execute_notification_decision(
         .filter_map(|v| v.as_str().and_then(|s| Uuid::parse_str(s).ok()))
         .collect();
 
-    let obligations: Vec<FinancialObligation> = FinancialObligation::query()
+    let obligations = FinancialObligation::query()
         .filter(FinancialObligation::workspace_id.eq(workspace_id))
+        .order_by(FinancialObligation::due_date.asc())
         .get()
         .await
         .map_err(|err| {
@@ -765,6 +947,188 @@ async fn execute_notification_decision(
         })
         .collect();
 
+    Ok(obligations)
+}
+
+async fn revert_executing_batch_to_pending(batch_id: Uuid) {
+    let _ = db::table("payment_batches")
+        .filter(col("id").eq(batch_id) & col("status").eq(PaymentBatchStatus::Executing))
+        .update(values! { status: PaymentBatchStatus::PendingApproval })
+        .await;
+}
+
+async fn claim_batch_for_execution(
+    scoped_workspace_id: Option<Uuid>,
+    notification_id: Uuid,
+    replay_idempotency_key: Option<&str>,
+    mark_executing: bool,
+) -> Result<ClaimResult, Response> {
+    let replay_key = replay_idempotency_key.map(str::to_owned);
+
+    let tx_res = db::transaction(async move |_| -> laravel::Result<Result<ClaimResult, Response>> {
+        let Some(notification) = ApprovalNotification::find(notification_id).await? else {
+            return Ok(Err(ApiError::not_found(
+                "NOTIFICATION_NOT_FOUND",
+                "Notifikasi persetujuan tidak ditemukan.",
+            )
+            .into_response()));
+        };
+
+        if let Some(expected_ws) = scoped_workspace_id
+            && notification.workspace_id != expected_ws
+        {
+            return Ok(Err(ApiError::forbidden(
+                "WORKSPACE_MISMATCH",
+                "Notifikasi bukan milik workspace aktif.",
+            )
+            .into_response()));
+        }
+
+        let workspace_id = notification.workspace_id;
+
+        if let Some(idemp) = replay_key.as_deref()
+            && let Some(existing_audit) = AuditLog::query()
+                .filter(AuditLog::workspace_id.eq(workspace_id) & AuditLog::idempotency_key.eq(idemp))
+                .first()
+                .await?
+        {
+            let batch = PaymentBatch::find(notification.payment_batch_id).await?;
+            return Ok(Ok(ClaimResult::Replayed(Box::new(SettlementOutcome {
+                batch_code: batch.as_ref().map(|b| b.batch_code.clone()).unwrap_or_default(),
+                batch_status: batch.as_ref().map(|b| b.status).unwrap_or(PaymentBatchStatus::Executed),
+                notification_status: notification.status,
+                external_bank_ref: batch.as_ref().and_then(|b| b.external_bank_ref.clone()),
+                posted_journal_entry_id: batch.as_ref().and_then(|b| b.posted_journal_entry_id),
+                tax_ntpn_refs: Vec::new(),
+                audit_log_id: existing_audit.id,
+                approver_label: notification.approver_label.clone(),
+                decision_note: notification.decision_note.clone(),
+                replayed: true,
+            }))));
+        }
+
+        let locked_status: Option<PaymentBatchStatus> = db::table("payment_batches")
+            .filter(col("id").eq(notification.payment_batch_id))
+            .lock_for_update()
+            .value("status")
+            .await?;
+
+        let Some(current_status) = locked_status else {
+            return Ok(Err(ApiError::not_found(
+                "BATCH_NOT_FOUND",
+                "Batch pembayaran terkait tidak ditemukan.",
+            )
+            .into_response()));
+        };
+
+        if current_status == PaymentBatchStatus::Executing {
+            return Ok(Err(ApiError::conflict(
+                "EXECUTION_IN_PROGRESS",
+                "Batch pembayaran sedang dieksekusi oleh permintaan lain.",
+            )
+            .into_response()));
+        }
+
+        if notification.status != NotificationStatus::UnreadPending
+            || current_status != PaymentBatchStatus::PendingApproval
+        {
+            return Ok(Err(ApiError::conflict(
+                "ALREADY_DECIDED",
+                "Notifikasi verifikasi ini sudah diputuskan sebelumnya dan tidak dapat dieksekusi ulang.",
+            )
+            .into_response()));
+        }
+
+        if mark_executing {
+            db::table("payment_batches")
+                .filter(col("id").eq(notification.payment_batch_id))
+                .update(values! { status: PaymentBatchStatus::Executing })
+                .await?;
+        }
+
+        let Some(batch) = PaymentBatch::find(notification.payment_batch_id).await? else {
+            return Ok(Err(ApiError::not_found(
+                "BATCH_NOT_FOUND",
+                "Batch pembayaran terkait tidak ditemukan.",
+            )
+            .into_response()));
+        };
+
+        Ok(Ok(ClaimResult::Claimed {
+            notification: Box::new(notification),
+            batch: Box::new(batch),
+        }))
+    })
+    .await;
+
+    match tx_res {
+        Ok(inner) => inner,
+        Err(err) => {
+            laravel::report(err);
+            Err(ApiError::new(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "SETTLEMENT_LOCK_FAILED",
+                "Gagal mengunci batch pembayaran untuk verifikasi.",
+            )
+            .into_response())
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn execute_notification_decision(
+    scoped_workspace_id: Option<Uuid>,
+    notification_id: Uuid,
+    action: VerificationAction,
+    replay_idempotency_key: Option<&str>,
+    audit_idempotency_key: &str,
+    decision_channel: &str,
+    reason: Option<&str>,
+    approver_label: Option<&str>,
+    decision_note: Option<&str>,
+) -> Result<SettlementOutcome, Response> {
+    let clean_approver = normalize_optional_text(approver_label);
+    let clean_note = normalize_optional_text(decision_note);
+    let is_execute = matches!(action, VerificationAction::VerifyAndExecute);
+
+    let (mut notification, mut batch) =
+        match claim_batch_for_execution(scoped_workspace_id, notification_id, replay_idempotency_key, is_execute)
+            .await?
+        {
+            ClaimResult::Replayed(outcome) => return Ok(*outcome),
+            ClaimResult::Claimed { notification, batch } => (*notification, *batch),
+        };
+
+    let workspace_id = notification.workspace_id;
+    let batch_id = batch.id;
+
+    if !verify_bundle_sha256(
+        &batch.bundle_sha256,
+        &batch.batch_code,
+        &batch.csv_payload,
+        &batch.iso20022_xml,
+        &batch.tax_ebilling_json,
+    ) {
+        if is_execute {
+            revert_executing_batch_to_pending(batch_id).await;
+        }
+        return Err(ApiError::conflict(
+            "BUNDLE_CHECKSUM_MISMATCH",
+            "Checksum SHA-256 berkas pembayaran berubah sejak tahap persiapan. Eksekusi dibatalkan demi keamanan audit.",
+        )
+        .into_response());
+    }
+
+    let obligations = match load_batch_obligations(workspace_id, &batch).await {
+        Ok(rows) => rows,
+        Err(resp) => {
+            if is_execute {
+                revert_executing_batch_to_pending(batch_id).await;
+            }
+            return Err(resp);
+        }
+    };
+
     if matches!(action, VerificationAction::Reject) {
         let now: Timestamp = laravel::now().into();
         let reason_text = reason
@@ -773,8 +1137,10 @@ async fn execute_notification_decision(
             .unwrap_or("Ditolak oleh akuntan pada gerbang persetujuan 1-klik.");
         let wait_token = batch.wait_token.clone();
         let batch_code = batch.batch_code.clone();
-        let idemp = idempotency_key.to_owned();
+        let idemp = audit_idempotency_key.to_owned();
         let channel = decision_channel.to_owned();
+        let approver = clean_approver.clone();
+        let note = clean_note.clone();
 
         let audit = db::transaction(async move |_| {
             let before = json!({
@@ -791,6 +1157,8 @@ async fn execute_notification_decision(
                 status: NotificationStatus::Rejected,
                 decided_at: now,
                 decision_channel: channel,
+                approver_label: approver.clone(),
+                decision_note: note.clone(),
             })
             .await?;
 
@@ -810,6 +1178,8 @@ async fn execute_notification_decision(
                 after_state: json!({
                     "batchStatus": "REJECTED",
                     "reason": reason_text,
+                    "approverLabel": approver,
+                    "decisionNote": note,
                 }),
                 idempotency_key: idemp,
             })
@@ -838,12 +1208,15 @@ async fn execute_notification_decision(
             posted_journal_entry_id: None,
             tax_ntpn_refs: Vec::new(),
             audit_log_id: audit.id,
+            approver_label: clean_approver,
+            decision_note: clean_note,
             replayed: false,
         });
     }
 
     // Permanent Execution checks: must not violate cash shortfall & period must not be closed.
     if batch.liquidity_status == LiquidityStatus::Shortfall {
+        revert_executing_batch_to_pending(batch_id).await;
         return Err(ApiError::unprocessable(
             "INSUFFICIENT_CASH_FOR_BATCH",
             "Saldo kas/bank tidak mencukupi untuk mengeksekusi batch pembayaran ini.",
@@ -851,13 +1224,16 @@ async fn execute_notification_decision(
         .into_response());
     }
 
-    let period = AccountingPeriod::find(batch.period_id)
-        .await
-        .ok()
-        .flatten()
-        .ok_or_else(|| ApiError::not_found("PERIOD_NOT_FOUND", "Periode akuntansi tidak ditemukan.").into_response())?;
+    let period = match AccountingPeriod::find(batch.period_id).await.ok().flatten() {
+        Some(p) => p,
+        None => {
+            revert_executing_batch_to_pending(batch_id).await;
+            return Err(ApiError::not_found("PERIOD_NOT_FOUND", "Periode akuntansi tidak ditemukan.").into_response());
+        }
+    };
 
     if period.status == PeriodStatus::Closed {
+        revert_executing_batch_to_pending(batch_id).await;
         return Err(ApiError::conflict(
             "PERIOD_CLOSED",
             "Periode akuntansi sudah ditutup sehingga eksekusi jurnal baru tidak diizinkan.",
@@ -865,32 +1241,23 @@ async fn execute_notification_decision(
         .into_response());
     }
 
-    let receipt =
-        connectors::execute_connector_settlements(workspace_id, &batch.batch_code, &batch.bundle_sha256, &obligations)
-            .await
-            .map_err(|err| {
-                laravel::report(err);
-                ApiError::new(
-                    StatusCode::BAD_GATEWAY,
-                    "CONNECTOR_EXECUTION_FAILED",
-                    "Gagal mengirim konfirmasi pembayaran ke sistem keuangan/portal pajak.",
-                )
-                .into_response()
-            })?;
-
-    let accounts = Account::query()
+    let accounts = match Account::query()
         .filter(Account::workspace_id.eq(workspace_id))
         .get()
         .await
-        .map_err(|err| {
+    {
+        Ok(rows) => rows,
+        Err(err) => {
+            revert_executing_batch_to_pending(batch_id).await;
             laravel::report(err);
-            ApiError::new(
+            return Err(ApiError::new(
                 StatusCode::INTERNAL_SERVER_ERROR,
                 "ACCOUNTS_LOAD_FAILED",
                 "Gagal memuat Bagan Akun.",
             )
-            .into_response()
-        })?;
+            .into_response());
+        }
+    };
 
     let mut debit_by_code: BTreeMap<String, i64> = BTreeMap::new();
     let mut credit_by_code: BTreeMap<String, i64> = BTreeMap::new();
@@ -903,6 +1270,7 @@ async fn execute_notification_decision(
     }
 
     if total_idr <= 0 {
+        revert_executing_batch_to_pending(batch_id).await;
         return Err(ApiError::unprocessable(
             "EMPTY_SETTLEMENT_BATCH",
             "Tidak ada nominal kewajiban yang dapat diposting pada batch ini.",
@@ -913,6 +1281,7 @@ async fn execute_notification_decision(
     let account_id_by_code: BTreeMap<String, Uuid> = accounts.into_iter().map(|a| (a.code, a.id)).collect();
     for code in debit_by_code.keys().chain(credit_by_code.keys()) {
         if !account_id_by_code.contains_key(code) {
+            revert_executing_batch_to_pending(batch_id).await;
             return Err(ApiError::unprocessable(
                 "MISSING_COA_ACCOUNT",
                 format!("Kode akun `{code}` tidak tersedia di Bagan Akun workspace."),
@@ -920,6 +1289,27 @@ async fn execute_notification_decision(
             .into_response());
         }
     }
+
+    let receipt = match connectors::execute_connector_settlements(
+        workspace_id,
+        &batch.batch_code,
+        &batch.bundle_sha256,
+        &obligations,
+    )
+    .await
+    {
+        Ok(r) => r,
+        Err(err) => {
+            revert_executing_batch_to_pending(batch_id).await;
+            laravel::report(err);
+            return Err(ApiError::new(
+                StatusCode::BAD_GATEWAY,
+                "CONNECTOR_EXECUTION_FAILED",
+                "Gagal mengirim konfirmasi pembayaran ke sistem keuangan/portal pajak.",
+            )
+            .into_response());
+        }
+    };
 
     let now: Timestamp = laravel::now().into();
     let entry_date = laravel::now().date();
@@ -931,12 +1321,14 @@ async fn execute_notification_decision(
     let batch_code = batch.batch_code.clone();
     let external_bank_ref = receipt.external_bank_ref.clone();
     let ntpn_refs = receipt.tax_ntpn_refs.clone();
-    let idemp = idempotency_key.to_owned();
+    let idemp = audit_idempotency_key.to_owned();
     let channel = decision_channel.to_owned();
+    let approver = clean_approver.clone();
+    let note = clean_note.clone();
 
-    let (entry, audit) = db::transaction(async move |_| {
+    let commit_result = db::transaction(async move |_| {
         let before = json!({
-            "batchStatus": batch.status,
+            "batchStatus": "PENDING_APPROVAL",
             "notificationStatus": notification.status,
             "bundleSha256": batch.bundle_sha256,
         });
@@ -953,7 +1345,9 @@ async fn execute_notification_decision(
 
         for (code, amount) in &debit_by_code {
             if *amount > 0 {
-                let acc_id = *account_id_by_code.get(code).expect("validated account exists");
+                let acc_id = *account_id_by_code
+                    .get(code)
+                    .ok_or_else(|| laravel::Error::msg(format!("Missing COA account {code}")))?;
                 create!(JournalLine {
                     journal_entry_id: entry.id,
                     account_id: acc_id,
@@ -966,7 +1360,9 @@ async fn execute_notification_decision(
 
         for (code, amount) in &credit_by_code {
             if *amount > 0 {
-                let acc_id = *account_id_by_code.get(code).expect("validated account exists");
+                let acc_id = *account_id_by_code
+                    .get(code)
+                    .ok_or_else(|| laravel::Error::msg(format!("Missing COA account {code}")))?;
                 create!(JournalLine {
                     journal_entry_id: entry.id,
                     account_id: acc_id,
@@ -1003,6 +1399,8 @@ async fn execute_notification_decision(
             status: NotificationStatus::VerifiedExecuted,
             decided_at: now,
             decision_channel: channel.clone(),
+            approver_label: approver.clone(),
+            decision_note: note.clone(),
         })
         .await?;
 
@@ -1019,6 +1417,8 @@ async fn execute_notification_decision(
                 "journalEntryId": entry.id,
                 "totalIdr": total_idr,
                 "decisionChannel": channel,
+                "approverLabel": approver,
+                "decisionNote": note,
             }),
             idempotency_key: idemp,
         })
@@ -1026,16 +1426,21 @@ async fn execute_notification_decision(
 
         Ok::<(JournalEntry, AuditLog), laravel::Error>((entry, audit))
     })
-    .await
-    .map_err(|err| {
-        laravel::report(err);
-        ApiError::new(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            "SETTLEMENT_COMMIT_FAILED",
-            "Gagal mengeksekusi pembayaran & jurnal secara permanen.",
-        )
-        .into_response()
-    })?;
+    .await;
+
+    let (entry, audit) = match commit_result {
+        Ok(res) => res,
+        Err(err) => {
+            revert_executing_batch_to_pending(batch_id).await;
+            laravel::report(err);
+            return Err(ApiError::new(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "SETTLEMENT_COMMIT_FAILED",
+                "Gagal mengeksekusi pembayaran & jurnal secara permanen.",
+            )
+            .into_response());
+        }
+    };
 
     let _ = workflow::resume(wait_token, SettlementDecision::VerifyAndExecute).await;
 
@@ -1047,6 +1452,8 @@ async fn execute_notification_decision(
         posted_journal_entry_id: Some(entry.id),
         tax_ntpn_refs: receipt.tax_ntpn_refs,
         audit_log_id: audit.id,
+        approver_label: clean_approver,
+        decision_note: clean_note,
         replayed: false,
     })
 }

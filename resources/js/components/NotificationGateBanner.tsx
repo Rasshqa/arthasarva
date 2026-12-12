@@ -1,3 +1,4 @@
+import { Link } from '@inertiajs/react';
 import { useState } from 'react';
 
 import { downloadAuthorizedBlob, formatIdr } from '../lib/api';
@@ -9,7 +10,16 @@ interface NotificationGateBannerProps {
     notifications: ApprovalNotificationItem[];
     paymentBatches: PaymentBatchItem[];
     verifyingId: string | null;
-    onVerifyNotification: (notificationId: string, action: 'VERIFY_AND_EXECUTE' | 'REJECT') => Promise<void>;
+    onVerifyNotification: (
+        notificationId: string,
+        action: 'VERIFY_AND_EXECUTE' | 'REJECT',
+        metadata?: { approverLabel?: string; decisionNote?: string },
+    ) => Promise<void>;
+}
+
+function toVerifyHref(signedUrl: string): string {
+    const idx = signedUrl.indexOf('/approvals/');
+    return idx >= 0 ? signedUrl.slice(idx) : signedUrl;
 }
 
 export function NotificationGateBanner({
@@ -21,6 +31,8 @@ export function NotificationGateBanner({
 }: NotificationGateBannerProps) {
     const [copiedId, setCopiedId] = useState<string | null>(null);
     const [downloadingKey, setDownloadingKey] = useState<string | null>(null);
+    const [approverLabel, setApproverLabel] = useState('');
+    const [decisionNote, setDecisionNote] = useState('');
 
     if (notifications.length === 0) {
         return null;
@@ -162,33 +174,90 @@ export function NotificationGateBanner({
                 )}
 
                 {isPending ? (
-                    <div className="flex flex-wrap items-center gap-2">
-                        <button
-                            type="button"
-                            onClick={() => handleCopySignedLink(latest.signedVerifyUrl, latest.id)}
-                            className="pixel-btn pixel-btn-secondary px-3 py-2 text-xs"
-                        >
-                            {copiedId === latest.id ? 'Tautan Tersalin' : 'Salin Tautan 1-Klik'}
-                        </button>
-                        <button
-                            type="button"
-                            disabled={verifyingId === latest.id}
-                            onClick={() => onVerifyNotification(latest.id, 'REJECT')}
-                            className="pixel-btn pixel-btn-expenses px-3 py-2 text-xs"
-                        >
-                            Tolak Batch
-                        </button>
-                        <button
-                            type="button"
-                            disabled={verifyingId === latest.id || batch?.liquidityStatus === 'SHORTFALL'}
-                            onClick={() => onVerifyNotification(latest.id, 'VERIFY_AND_EXECUTE')}
-                            className="pixel-btn pixel-btn-income"
-                        >
-                            <PixelCheckIcon className="h-4 w-4" />
-                            {verifyingId === latest.id
-                                ? 'Mengeksekusi Permanen...'
-                                : 'Verifikasi & Eksekusi Permanen (1-Klik)'}
-                        </button>
+                    <div className="flex w-full flex-col gap-3 border-t-2 border-(--border-subtle) pt-3">
+                        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                            <div className="flex flex-col gap-1">
+                                <label
+                                    htmlFor={`banner-approver-${latest.id}`}
+                                    className="font-mono text-[11px] font-bold text-(--muted)"
+                                >
+                                    Nama / Jabatan Penyetuju (Opsional)
+                                </label>
+                                <input
+                                    id={`banner-approver-${latest.id}`}
+                                    type="text"
+                                    maxLength={255}
+                                    value={approverLabel}
+                                    onChange={(e) => setApproverLabel(e.target.value)}
+                                    placeholder="Budi Santoso - Direktur Keuangan"
+                                    disabled={verifyingId === latest.id}
+                                    className="min-h-[44px] w-full border-2 border-(--border-ui) bg-(--bg) px-3 py-1.5 text-xs text-(--ink)"
+                                />
+                            </div>
+                            <div className="flex flex-col gap-1">
+                                <label
+                                    htmlFor={`banner-note-${latest.id}`}
+                                    className="font-mono text-[11px] font-bold text-(--muted)"
+                                >
+                                    Catatan Audit (Opsional)
+                                </label>
+                                <input
+                                    id={`banner-note-${latest.id}`}
+                                    type="text"
+                                    maxLength={500}
+                                    value={decisionNote}
+                                    onChange={(e) => setDecisionNote(e.target.value)}
+                                    placeholder="Sesuai PO dan e-Billing"
+                                    disabled={verifyingId === latest.id}
+                                    className="min-h-[44px] w-full border-2 border-(--border-ui) bg-(--bg) px-3 py-1.5 text-xs text-(--ink)"
+                                />
+                            </div>
+                        </div>
+
+                        <div className="flex flex-wrap items-center justify-end gap-2">
+                            <Link
+                                href={toVerifyHref(latest.signedVerifyUrl)}
+                                className="pixel-btn pixel-btn-secondary px-3 py-2 text-xs"
+                            >
+                                Buka Halaman Verifikasi
+                            </Link>
+                            <button
+                                type="button"
+                                onClick={() => handleCopySignedLink(latest.signedVerifyUrl, latest.id)}
+                                className="pixel-btn pixel-btn-secondary px-3 py-2 text-xs"
+                            >
+                                {copiedId === latest.id ? 'Tautan Tersalin' : 'Salin Tautan 1-Klik'}
+                            </button>
+                            <button
+                                type="button"
+                                disabled={verifyingId === latest.id}
+                                onClick={() =>
+                                    onVerifyNotification(latest.id, 'REJECT', {
+                                        approverLabel,
+                                        decisionNote,
+                                    })
+                                }
+                                className="pixel-btn pixel-btn-expenses px-3 py-2 text-xs"
+                            >
+                                Tolak Batch
+                            </button>
+                            <button
+                                type="button"
+                                disabled={verifyingId === latest.id || batch?.liquidityStatus === 'SHORTFALL'}
+                                onClick={() =>
+                                    onVerifyNotification(latest.id, 'VERIFY_AND_EXECUTE', {
+                                        approverLabel,
+                                        decisionNote,
+                                    })
+                                }
+                                className="pixel-btn pixel-btn-income"
+                            >
+                                <PixelCheckIcon className="h-4 w-4" />
+                                {verifyingId === latest.id
+                                    ? 'Mengeksekusi Permanen...'
+                                    : 'Verifikasi & Eksekusi Permanen (1-Klik)'}
+                            </button>
+                        </div>
                     </div>
                 ) : (
                     <div className="flex flex-wrap items-center gap-2 font-mono text-xs text-(--ink)">
@@ -198,11 +267,22 @@ export function NotificationGateBanner({
                                 Ref Bank: {batch.externalBankRef}
                             </span>
                         )}
+                        {latest.approverLabel && (
+                            <span className="border border-(--border-ui) bg-(--surface) px-2.5 py-1 text-[11px] text-(--ink)">
+                                Penyetuju: {latest.approverLabel}
+                            </span>
+                        )}
                         {latest.decisionChannel && (
                             <span className="border border-(--border-ui) bg-(--surface) px-2.5 py-1 text-[11px] text-(--muted)">
                                 Kanal: {latest.decisionChannel}
                             </span>
                         )}
+                        <Link
+                            href={toVerifyHref(latest.signedVerifyUrl)}
+                            className="pixel-btn pixel-btn-secondary px-3 py-1.5 text-xs"
+                        >
+                            Lihat Resi Verifikasi
+                        </Link>
                     </div>
                 )}
             </div>

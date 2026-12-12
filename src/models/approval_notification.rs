@@ -42,6 +42,8 @@ pub struct ApprovalNotification {
     pub decided_by: Option<u64>,
     pub decided_at: Option<Timestamp>,
     pub decision_channel: Option<String>,
+    pub approver_label: Option<String>,
+    pub decision_note: Option<String>,
     pub created_at: Option<Timestamp>,
     pub updated_at: Option<Timestamp>,
 

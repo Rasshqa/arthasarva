@@ -245,7 +245,11 @@ export default function Welcome({ laravelVersion }: WelcomeProps) {
         }
     };
 
-    const handleVerifyNotification = async (notificationId: string, action: 'VERIFY_AND_EXECUTE' | 'REJECT') => {
+    const handleVerifyNotification = async (
+        notificationId: string,
+        action: 'VERIFY_AND_EXECUTE' | 'REJECT',
+        metadata?: { approverLabel?: string; decisionNote?: string },
+    ) => {
         setVerifyingNotificationId(notificationId);
         setBanner(null);
         try {
@@ -257,7 +261,11 @@ export default function Welcome({ laravelVersion }: WelcomeProps) {
                     headers: {
                         'Idempotency-Key': newIdempotencyKey(`verify-${action.toLowerCase()}`),
                     },
-                    body: JSON.stringify({ action }),
+                    body: JSON.stringify({
+                        action,
+                        approverLabel: metadata?.approverLabel?.trim() || null,
+                        decisionNote: metadata?.decisionNote?.trim() || null,
+                    }),
                 },
             );
             await loadWorkspaceData();

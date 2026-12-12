@@ -23,7 +23,7 @@ pub async fn dispatch_batch_approval_notification(
 
     // Prefer Laravel's APP_KEY-signed temporary route; fall back cleanly if URL host config is relative.
     let signed_verify_url =
-        match url::temporary_signed_route(settlements::one_click_verify, 24.hours(), notification_id) {
+        match url::temporary_signed_route(settlements::show_one_click_page, 24.hours(), notification_id) {
             Ok(u) => u,
             Err(_) => format!("/approvals/one-click/{notification_id}?token={verification_token}"),
         };
