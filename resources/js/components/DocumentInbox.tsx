@@ -14,6 +14,26 @@ interface DocumentInboxProps {
     onUploadFiles: (files: FileList | null) => Promise<void>;
 }
 
+function docTypeLabel(docType: DocumentSummary['docType']): string {
+    if (docType === 'BANK_CSV' || docType === 'BANK_XLSX') {
+        return 'MUTASI BANK';
+    }
+    if (docType === 'WA_TRANSFER') {
+        return 'BUKTI TRANSFER';
+    }
+    return 'NOTA / STRUK';
+}
+
+function docStatusLabel(status: DocumentSummary['status']): string {
+    if (status === 'PARSED') {
+        return 'SUDAH DIBACA';
+    }
+    if (status === 'FAILED') {
+        return 'GAGAL BACA';
+    }
+    return 'SIAP DIPERIKSA';
+}
+
 function DocumentThumbnail({
     workspaceId,
     fileUrl,
@@ -61,7 +81,7 @@ function DocumentThumbnail({
         return (
             <div className="pixel-tile-savings flex h-20 w-20 shrink-0 flex-col items-center justify-center border-2 font-mono text-xs font-bold">
                 <span>CSV</span>
-                <span className="text-[10px]">MUTASI</span>
+                <span className="text-[10px]">BANK</span>
             </div>
         );
     }
@@ -69,7 +89,7 @@ function DocumentThumbnail({
     if (!src) {
         return (
             <div className="flex h-20 w-20 shrink-0 items-center justify-center border-2 border-(--border-ui) bg-(--bg) font-mono text-[10px] text-(--muted)">
-                IMG
+                NOTA
             </div>
         );
     }
@@ -114,10 +134,12 @@ export function DocumentInbox({
                 }`}
             >
                 <div className="flex flex-col gap-1">
-                    <h3 className="font-display text-base font-bold text-(--ink)">Dropzone Nota & Mutasi Bank</h3>
+                    <h3 className="font-display text-base font-bold text-(--ink)">
+                        Tambah Nota Belanja atau File Mutasi Bank
+                    </h3>
                     <p className="text-sm text-(--muted)">
-                        Seret berkas ke sini atau pilih file JPG/PNG (maks 10 MB) dan CSV bank (maks 5 MB). Duplikat
-                        identik ditandai otomatis via SHA-256.
+                        Seret berkas ke sini atau pilih file foto nota (JPG/PNG maks 10 MB) dan mutasi rekening
+                        (CSV/XLSX maks 5 MB). Berkas yang sama persis otomatis ditolak agar tidak tercatat ganda.
                     </p>
                 </div>
 
@@ -139,21 +161,21 @@ export function DocumentInbox({
                         type="button"
                         disabled={uploading}
                         onClick={() => fileInputRef.current?.click()}
-                        className="pixel-btn pixel-btn-primary"
+                        className="pixel-btn pixel-btn-secondary"
                     >
                         <PixelDocIcon className="h-4 w-4" />
-                        {uploading ? 'Mengunggah...' : 'Unggah Berkas'}
+                        {uploading ? 'Mengunggah...' : 'Unggah Berkas Baru'}
                     </button>
                 </div>
             </div>
 
             {loading ? (
                 <div className="pixel-panel p-6 font-mono text-sm text-(--muted)">
-                    Menyiapkan berkas dokumen workspace...
+                    Memuat daftar nota dan mutasi rekening...
                 </div>
             ) : error ? (
                 <div className="pixel-panel-strong flex flex-col gap-3 p-6">
-                    <p className="font-mono text-sm font-bold text-(--ink)">Koneksi Workspace Bermasalah</p>
+                    <p className="font-mono text-sm font-bold text-(--ink)">Koneksi Server Bermasalah</p>
                     <p className="text-sm text-(--muted)">{error}</p>
                     <div>
                         <button type="button" onClick={onRetry} className="pixel-btn pixel-btn-primary">
@@ -164,7 +186,7 @@ export function DocumentInbox({
             ) : documents.length === 0 ? (
                 <div className="pixel-panel p-6">
                     <p className="text-sm text-(--muted)">
-                        Belum ada dokumen di workspace ini. Unggah foto nota atau klik Reset Demo.
+                        Belum ada dokumen di periode ini. Unggah foto nota atau klik Mulai Ulang Demo.
                     </p>
                 </div>
             ) : (
@@ -174,8 +196,6 @@ export function DocumentInbox({
                             typeof doc.extractedPayload?.vendor === 'string' ? doc.extractedPayload.vendor : null;
                         const amountIdr =
                             typeof doc.extractedPayload?.amountIdr === 'number' ? doc.extractedPayload.amountIdr : null;
-                        const ocrSource =
-                            typeof doc.extractedPayload?.ocrSource === 'string' ? doc.extractedPayload.ocrSource : null;
 
                         return (
                             <article key={doc.id} className="pixel-panel flex items-start gap-4 p-4">
@@ -188,7 +208,7 @@ export function DocumentInbox({
                                 <div className="flex min-w-0 flex-1 flex-col gap-1.5">
                                     <div className="flex flex-wrap items-center justify-between gap-2">
                                         <span className="border border-(--border-ui) bg-(--bg) px-2 py-0.5 font-mono text-[11px] font-semibold text-(--ink)">
-                                            {doc.docType}
+                                            {docTypeLabel(doc.docType)}
                                         </span>
                                         <span
                                             className={`border px-2 py-0.5 font-mono text-[11px] font-bold ${
@@ -199,7 +219,7 @@ export function DocumentInbox({
                                                       : 'pixel-tile-assets'
                                             }`}
                                         >
-                                            {doc.status}
+                                            {docStatusLabel(doc.status)}
                                         </span>
                                     </div>
                                     <h4 className="truncate font-display text-sm font-bold text-(--ink)">
@@ -211,14 +231,11 @@ export function DocumentInbox({
                                             <span className="tabular-idr font-bold">{formatIdr(amountIdr)}</span>
                                         </div>
                                     ) : (
-                                        <p className="truncate font-mono text-[11px] text-(--muted)">
-                                            SHA-256: {doc.sha256Hash.slice(0, 18)}...
+                                        <p className="text-xs text-(--muted)">
+                                            {doc.docType === 'BANK_CSV' || doc.docType === 'BANK_XLSX'
+                                                ? 'Rekening koran siap dicocokkan dengan seluruh nota.'
+                                                : 'Menunggu dibaca otomatis oleh asisten AI.'}
                                         </p>
-                                    )}
-                                    {ocrSource && (
-                                        <span className="font-mono text-[10px] text-(--muted)">
-                                            SUMBER OCR: {ocrSource}
-                                        </span>
                                     )}
                                 </div>
                             </article>

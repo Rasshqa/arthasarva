@@ -1,24 +1,65 @@
 import { useEffect, useState } from 'react';
 
 import { fetchDocumentBlobUrl, formatIdr } from '../lib/api';
-import type { AccountRecord, AuditLogItem, ProposalItem, ProposedLine, RiskLevel, ViewMode } from '../types/arthasarva';
+import type { AccountRecord, ProposalItem, ProposedLine, RiskLevel } from '../types/arthasarva';
 import { PixelAlertIcon, PixelCheckIcon, PixelDocIcon, PixelZoomIcon } from './PixelIcons';
 
 interface ProposalQueueProps {
     workspaceId: string;
     proposals: ProposalItem[];
-    auditLogs: AuditLogItem[];
     accounts: AccountRecord[];
-    viewMode: ViewMode;
     loading: boolean;
     error: string | null;
     submittingId: string | null;
     onRetry: () => void;
+    onJumpToDocuments?: () => void;
+    onJumpToReports?: () => void;
     onDecide: (
         proposalId: string,
         action: 'APPROVE' | 'EDIT_AND_APPROVE' | 'REJECT',
         payload?: { editedLines?: ProposedLine[]; reason?: string },
     ) => Promise<void>;
+}
+
+function proposalTypeLabel(type: ProposalItem['proposalType']): string {
+    if (type === 'DUPLICATE_FLAG') {
+        return 'INDIKASI DUPLIKAT';
+    }
+    if (type === 'CORRECTION') {
+        return 'KOREKSI NOMINAL';
+    }
+    return 'JURNAL BARU';
+}
+
+function proposalStatusLabel(status: ProposalItem['status']): string {
+    if (status === 'PENDING_REVIEW') {
+        return 'PERLU DICEK';
+    }
+    if (status === 'APPROVED') {
+        return 'DISETUJUI';
+    }
+    if (status === 'EDITED_APPROVED') {
+        return 'DIEDIT & DISETUJUI';
+    }
+    return 'DITOLAK';
+}
+
+function anomalyFlagLabel(flag: string): string {
+    switch (flag) {
+        case 'TRANSPOSITION_SWAP':
+            return 'Salah Ketik / Tukar Digit (Habis Dibagi 9)';
+        case 'DUPLICATE_RECEIPT':
+            return 'Indikasi Nota Ganda (Duplikat)';
+        case 'LOW_CONFIDENCE_OCR':
+        case 'BELOW_CONFIDENCE_THRESHOLD':
+            return 'Tulisan Kurang Jelas (Keyakinan < 85%)';
+        case 'UNMATCHED_BANK_TX':
+            return 'Mutasi Bank Belum Ada Foto Nota';
+        case 'UNMATCHED_RECEIPT':
+            return 'Foto Nota Belum Cocok di Mutasi Bank';
+        default:
+            return flag;
+    }
 }
 
 function RiskBadge({ risk }: { risk: RiskLevel }) {
@@ -269,13 +310,13 @@ function AuthenticatedReceiptPreview({
 export function ProposalQueue({
     workspaceId,
     proposals,
-    auditLogs,
     accounts,
-    viewMode,
     loading,
     error,
     submittingId,
     onRetry,
+    onJumpToDocuments,
+    onJumpToReports,
     onDecide,
 }: ProposalQueueProps) {
     const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -332,19 +373,42 @@ export function ProposalQueue({
 
     if (proposals.length === 0) {
         return (
-            <div className="pixel-panel p-6">
-                <h3 className="font-display text-lg font-bold text-(--ink)">Antrean Persetujuan Masih Kosong</h3>
-                <p className="mt-2 max-w-2xl text-sm text-(--muted)">
-                    Agen AI tidak boleh menulis langsung ke buku besar. Klik{' '}
-                    <strong className="text-(--ink)">Jalankan Rekonsiliasi Agen</strong> agar sistem mengekstrak nota,
-                    mencocokkan mutasi bank, dan menyiapkan usulan jurnal untuk Anda tinjau di sini.
+            <div className="pixel-panel flex flex-col gap-3 p-6">
+                <h3 className="font-display text-lg font-bold text-(--ink)">Belum Ada Draft Jurnal dari AI</h3>
+                <p className="max-w-2xl text-sm text-(--muted)">
+                    Kembalilah ke Langkah 1, lalu klik{' '}
+                    <strong className="text-(--ink)">Jalankan Rekonsiliasi AI</strong> agar asisten otomatis membaca
+                    nota dan mencocokkan mutasi bank Anda menjadi draft jurnal di sini.
                 </p>
+                {onJumpToDocuments && (
+                    <div>
+                        <button
+                            type="button"
+                            onClick={onJumpToDocuments}
+                            className="pixel-btn pixel-btn-primary text-xs"
+                        >
+                            Kembali ke Langkah 1 (Berkas & AI)
+                        </button>
+                    </div>
+                )}
             </div>
         );
     }
 
     return (
-        <div className="flex flex-col gap-6">
+        <div className="flex flex-col gap-5">
+            {pending.length === 0 && onJumpToReports && (
+                <div className="pixel-tile-income flex flex-wrap items-center justify-between gap-3 border-2 p-4">
+                    <div className="text-sm font-bold">
+                        Semua {resolved.length} draft jurnal telah diputuskan dan dibukukan. Lanjutkan ke Langkah 3
+                        untuk mengecek Laba Rugi, Neraca, dan Tutup Buku.
+                    </div>
+                    <button type="button" onClick={onJumpToReports} className="pixel-btn pixel-btn-secondary text-xs">
+                        Buka Langkah 3: Laporan & Tutup Buku
+                    </button>
+                </div>
+            )}
+
             <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
                 {/* Left selector list */}
                 <div className="flex min-w-0 flex-col gap-2 lg:col-span-4">
@@ -358,7 +422,6 @@ export function ProposalQueue({
                     <div className="flex max-h-[540px] flex-col gap-2 overflow-y-auto pr-1">
                         {proposals.map((item) => {
                             const isSelected = selected?.id === item.id;
-                            const isPending = item.status === 'PENDING_REVIEW';
                             return (
                                 <button
                                     key={item.id}
@@ -373,16 +436,18 @@ export function ProposalQueue({
                                     <div className="flex flex-wrap items-center justify-between gap-2">
                                         <RiskBadge risk={item.riskLevel} />
                                         <span className="font-mono text-xs text-(--muted)">
-                                            {isPending ? 'PENDING' : item.status}
+                                            {proposalStatusLabel(item.status)}
                                         </span>
                                     </div>
                                     <div className="text-sm font-semibold wrap-break-word text-(--ink)">
                                         {item.proposedLines?.memo ?? 'Usulan Jurnal Rekonsiliasi'}
                                     </div>
                                     <div className="flex flex-wrap items-center justify-between gap-2 font-mono text-xs text-(--muted)">
-                                        <span>OCR {(item.confidenceScore * 100).toFixed(0)}%</span>
+                                        <span>Keyakinan {(item.confidenceScore * 100).toFixed(0)}%</span>
                                         {item.anomalyFlags.length > 0 && (
-                                            <span className="wrap-break-word">{item.anomalyFlags.join(', ')}</span>
+                                            <span className="wrap-break-word">
+                                                {item.anomalyFlags.map(anomalyFlagLabel).join(' · ')}
+                                            </span>
                                         )}
                                     </div>
                                 </button>
@@ -400,7 +465,7 @@ export function ProposalQueue({
                                     <div className="flex flex-wrap items-center gap-2">
                                         <RiskBadge risk={selected.riskLevel} />
                                         <span className="border border-(--border-ui) px-2 py-0.5 font-mono text-xs text-(--ink)">
-                                            {selected.proposalType}
+                                            {proposalTypeLabel(selected.proposalType)}
                                         </span>
                                         <span
                                             className={`border px-2 py-0.5 font-mono text-xs ${
@@ -409,7 +474,7 @@ export function ProposalQueue({
                                                     : 'border-(--border-ui) text-(--muted)'
                                             }`}
                                         >
-                                            CONFIDENCE {(selected.confidenceScore * 100).toFixed(1)}%
+                                            KEYAKINAN {(selected.confidenceScore * 100).toFixed(1)}%
                                         </span>
                                     </div>
                                     <h3 className="mt-1 font-display text-lg font-bold text-(--ink)">
@@ -417,7 +482,7 @@ export function ProposalQueue({
                                     </h3>
                                 </div>
                                 <span className="border border-(--border-ui) bg-(--bg) px-2.5 py-1 font-mono text-xs text-(--ink)">
-                                    STATUS: {selected.status}
+                                    STATUS: {proposalStatusLabel(selected.status)}
                                 </span>
                             </div>
 
@@ -470,18 +535,11 @@ export function ProposalQueue({
 
                                     <div className="border-2 border-(--border-ui) bg-(--bg) p-3.5">
                                         <div className="mb-1 font-mono text-xs font-bold text-(--muted)">
-                                            {viewMode === 'plain'
-                                                ? 'PENJELASAN RINGKAS (MODE PEMILIK USAHA)'
-                                                : 'DIAGNOSIS AKUNTANSI & ANOMALI (MODE AKUNTAN)'}
+                                            HASIL PEMERIKSAAN & ANALISIS AKUNTANSI
                                         </div>
                                         <p className="text-sm leading-relaxed text-(--ink)">
                                             {selected.explanationText}
                                         </p>
-                                        {viewMode === 'accountant' && (
-                                            <div className="mt-2 border-t border-(--border-subtle) pt-2 font-mono text-xs break-all text-(--muted)">
-                                                Wait Token: {selected.waitToken}
-                                            </div>
-                                        )}
                                     </div>
 
                                     {selected.anomalyFlags.includes('TRANSPOSITION_SWAP') &&
@@ -502,7 +560,7 @@ export function ProposalQueue({
                                                     key={flag}
                                                     className="border border-(--border-strong) bg-(--surface) px-2 py-0.5 font-mono text-xs font-semibold text-(--ink)"
                                                 >
-                                                    FLAG: {flag}
+                                                    {anomalyFlagLabel(flag)}
                                                 </span>
                                             ))}
                                         </div>
@@ -724,46 +782,6 @@ export function ProposalQueue({
                         </div>
                     )}
                 </div>
-            </div>
-
-            {/* Immutable Audit Log */}
-            <div className="pixel-panel p-4 sm:p-5">
-                <div className="mb-3 flex flex-wrap items-center justify-between gap-2 border-b border-(--border-subtle) pb-2">
-                    <h3 className="font-display text-base font-bold text-(--ink)">
-                        CATATAN AUDIT HITL (IMMUTABLE AUDIT LOG)
-                    </h3>
-                    <span className="font-mono text-xs text-(--muted)">{auditLogs.length} ENTITAS TERCATAT</span>
-                </div>
-                {auditLogs.length === 0 ? (
-                    <p className="text-sm text-(--muted)">
-                        Belum ada keputusan persetujuan atau penutupan periode yang tercatat.
-                    </p>
-                ) : (
-                    <div className="overflow-x-auto">
-                        <table className="w-full min-w-[540px] border-collapse text-left font-mono text-xs">
-                            <thead>
-                                <tr className="border-b border-(--border-ui) text-(--muted)">
-                                    <th className="py-2 pr-3">AKSI</th>
-                                    <th className="py-2 pr-3">ENTITAS</th>
-                                    <th className="py-2 pr-3">IDEMPOTENCY KEY</th>
-                                    <th className="py-2">WAKTU</th>
-                                </tr>
-                            </thead>
-                            <tbody>
-                                {auditLogs.map((log) => (
-                                    <tr key={log.id} className="border-b border-(--border-subtle) text-(--ink)">
-                                        <td className="py-2 pr-3 font-bold">{log.action}</td>
-                                        <td className="py-2 pr-3">
-                                            {log.entityType} ({log.entityId.slice(0, 8)})
-                                        </td>
-                                        <td className="py-2 pr-3 text-(--muted)">{log.idempotencyKey}</td>
-                                        <td className="py-2 text-(--muted)">{log.createdAt}</td>
-                                    </tr>
-                                ))}
-                            </tbody>
-                        </table>
-                    </div>
-                )}
             </div>
         </div>
     );

@@ -1,7 +1,7 @@
 import { Head } from '@inertiajs/react';
 import { useCallback, useEffect, useState } from 'react';
 
-import { AgentPipelineRail } from '../components/AgentPipelineRail';
+import { AgentTechnicalModal, ReconcileProgressStrip } from '../components/AgentPipelineRail';
 import { DocumentInbox } from '../components/DocumentInbox';
 import { PixelAlertIcon, PixelPlayIcon, PixelResetIcon } from '../components/PixelIcons';
 import { ProposalQueue } from '../components/ProposalQueue';
@@ -26,44 +26,33 @@ import type {
     ProposedLine,
     SakEmkmData,
     ThemeMode,
-    ViewMode,
 } from '../types/arthasarva';
+
+type WorkflowStep = 1 | 2 | 3;
 
 interface WelcomeProps {
     laravelVersion: string;
 }
 
-const GOAL_PRESETS = [
-    {
-        label: 'Rekonsiliasi penuh & deteksi transposisi',
-        value: 'Rekonsiliasi penuh nota dan mutasi bank 2026-12 serta deteksi kesalahan transposisi digit dan duplikasi.',
-    },
-    {
-        label: 'Prioritaskan nota keyakinan < 85%',
-        value: 'Periksa dokumen berkeyakinan OCR di bawah 85% dan siapkan usulan jurnal konservatif untuk pemeriksaan manusia.',
-    },
-    {
-        label: 'Validasi pos Laba Rugi & Neraca',
-        value: 'Cocokkan beban bahan baku, listrik, dan penjualan harian sebelum penguncian Neraca SAK EMKM.',
-    },
-] as const;
+const DEFAULT_GOAL =
+    'Periksa seluruh foto nota dan mutasi rekening 2026-12, deteksi nota ganda atau selisih angka, dan siapkan draft jurnal.';
 
 export default function Welcome({ laravelVersion }: WelcomeProps) {
     const [workspaceId] = useState<string>(() => getOrCreateWorkspaceId());
     const [theme, setTheme] = useState<ThemeMode>(() => getSavedTheme());
-    const [viewMode, setViewMode] = useState<ViewMode>('plain');
+    const [activeStep, setActiveStep] = useState<WorkflowStep>(1);
 
     const [bootstrap, setBootstrap] = useState<BootstrapData | null>(null);
     const [documents, setDocuments] = useState<DocumentSummary[]>([]);
-    const [runsCount, setRunsCount] = useState<number>(0);
     const [activeRunDetail, setActiveRunDetail] = useState<AgentRunDetail | null>(null);
     const [proposals, setProposals] = useState<ProposalItem[]>([]);
     const [auditLogs, setAuditLogs] = useState<AuditLogItem[]>([]);
     const [periods, setPeriods] = useState<PeriodSummary[]>([]);
     const [sakReport, setSakReport] = useState<SakEmkmData | null>(null);
 
-    const [agentGoal, setAgentGoal] = useState<string>(GOAL_PRESETS[0].value);
-    const [showByokPanel, setShowByokPanel] = useState<boolean>(false);
+    const [agentGoal, setAgentGoal] = useState<string>(DEFAULT_GOAL);
+    const [showAdvancedAi, setShowAdvancedAi] = useState<boolean>(false);
+    const [showTechnicalModal, setShowTechnicalModal] = useState<boolean>(false);
     const [byokKey, setByokKey] = useState<string>(() => getSessionLlmKey());
 
     const [loadingWorkspace, setLoadingWorkspace] = useState(true);
@@ -80,13 +69,6 @@ export default function Welcome({ laravelVersion }: WelcomeProps) {
         saveTheme(theme);
     }, [theme]);
 
-    const jumpToSection = (sectionId: string) => {
-        const el = document.getElementById(sectionId);
-        if (el) {
-            el.scrollIntoView({ behavior: 'smooth', block: 'start' });
-        }
-    };
-
     const loadWorkspaceData = useCallback(async () => {
         const [docs, runList, propList, logs, periodList, report] = await Promise.all([
             fetchApi<DocumentSummary[]>(`/api/v1/workspaces/${workspaceId}/documents`, workspaceId),
@@ -98,7 +80,6 @@ export default function Welcome({ laravelVersion }: WelcomeProps) {
         ]);
 
         setDocuments(docs);
-        setRunsCount(runList.length);
         setProposals(propList);
         setAuditLogs(logs);
         setPeriods(periodList);
@@ -135,7 +116,7 @@ export default function Welcome({ laravelVersion }: WelcomeProps) {
         void initializeWorkspace();
     }, [initializeWorkspace]);
 
-    // 1.5s visibility-aware short polling while an agent run is QUEUED or RUNNING
+    // 1.5s visibility-aware polling while AI reconciliation is running
     const activeRunId = activeRunDetail?.run.id ?? null;
     const activeRunStatus = activeRunDetail?.run.status ?? null;
     useEffect(() => {
@@ -154,6 +135,13 @@ export default function Welcome({ laravelVersion }: WelcomeProps) {
                 setActiveRunDetail(detail);
                 if (detail.run.status !== 'QUEUED' && detail.run.status !== 'RUNNING') {
                     await loadWorkspaceData();
+                    if (detail.run.status === 'AWAITING_HUMAN') {
+                        setActiveStep(2);
+                        setBanner({
+                            kind: 'info',
+                            text: 'AI selesai memeriksa dokumen. Silakan tinjau setiap draft jurnal di Langkah 2 sebelum masuk buku besar.',
+                        });
+                    }
                 }
             } catch {
                 // Transient poll failure does not terminate polling loop
@@ -189,12 +177,12 @@ export default function Welcome({ laravelVersion }: WelcomeProps) {
             if (res.duplicateOfId) {
                 setBanner({
                     kind: 'info',
-                    text: `Berkas "${file.name}" terdeteksi duplikat SHA-256 dengan dokumen ${res.duplicateOfId.slice(0, 8)}.`,
+                    text: `Berkas "${file.name}" sama persis dengan dokumen sebelumnya, ditolak otomatis agar tidak ganda.`,
                 });
             } else {
                 setBanner({
                     kind: 'info',
-                    text: `Berkas "${file.name}" tersimpan dan siap diperiksa agen.`,
+                    text: `Berkas "${file.name}" berhasil ditambahkan. Klik "Jalankan Rekonsiliasi AI" untuk mencocokkannya.`,
                 });
             }
         } catch (err) {
@@ -227,7 +215,7 @@ export default function Welcome({ laravelVersion }: WelcomeProps) {
                     headers,
                     body: JSON.stringify({
                         periodCode: '2026-12',
-                        goal: agentGoal.trim() || GOAL_PRESETS[0].value,
+                        goal: agentGoal.trim() || DEFAULT_GOAL,
                     }),
                 },
             );
@@ -237,14 +225,22 @@ export default function Welcome({ laravelVersion }: WelcomeProps) {
             );
             setActiveRunDetail(detail);
             await loadWorkspaceData();
-            setBanner({
-                kind: 'info',
-                text: 'Pipeline ReconcilePeriodV1 dijalankan dan setiap tool call direkam ke PostgreSQL.',
-            });
+            if (detail.run.status === 'AWAITING_HUMAN') {
+                setActiveStep(2);
+                setBanner({
+                    kind: 'info',
+                    text: 'AI selesai memeriksa dokumen. Silakan tinjau setiap draft jurnal di Langkah 2.',
+                });
+            } else {
+                setBanner({
+                    kind: 'info',
+                    text: 'Asisten AI sedang membaca nota & mencocokkan mutasi bank Anda...',
+                });
+            }
         } catch (err) {
             setBanner({
                 kind: 'error',
-                text: err instanceof Error ? err.message : 'Gagal memulai rekonsiliasi agen.',
+                text: err instanceof Error ? err.message : 'Gagal memulai rekonsiliasi AI.',
             });
         } finally {
             setStartingRun(false);
@@ -257,14 +253,15 @@ export default function Welcome({ laravelVersion }: WelcomeProps) {
         try {
             await fetchApi('/api/v1/demo/reset', workspaceId, { method: 'POST' });
             await loadWorkspaceData();
+            setActiveStep(1);
             setBanner({
                 kind: 'info',
-                text: 'Workspace demo dipulihkan ke dataset awal Toko Kue & Kopi Nusantara.',
+                text: 'Data latihan berhasil dipulihkan ke kondisi awal. Klik "Jalankan Rekonsiliasi AI" pada Langkah 1.',
             });
         } catch (err) {
             setBanner({
                 kind: 'error',
-                text: err instanceof Error ? err.message : 'Gagal mengatur ulang demo.',
+                text: err instanceof Error ? err.message : 'Gagal mengatur ulang data demo.',
             });
         } finally {
             setResetting(false);
@@ -295,13 +292,13 @@ export default function Welcome({ laravelVersion }: WelcomeProps) {
                 kind: 'info',
                 text:
                     action === 'REJECT'
-                        ? 'Proposal ditolak dan dicatat ke Audit Log.'
-                        : 'Jurnal tervalidasi dan dibukukan secara append-only ke buku besar.',
+                        ? 'Draft jurnal ditolak dan dicatat ke riwayat audit.'
+                        : 'Draft jurnal disetujui dan langsung dibukukan ke Buku Besar.',
             });
         } catch (err) {
             setBanner({
                 kind: 'error',
-                text: err instanceof Error ? err.message : 'Gagal memproses keputusan proposal.',
+                text: err instanceof Error ? err.message : 'Gagal memproses keputusan draft jurnal.',
             });
         } finally {
             setSubmittingProposalId(null);
@@ -322,7 +319,7 @@ export default function Welcome({ laravelVersion }: WelcomeProps) {
             await loadWorkspaceData();
             setBanner({
                 kind: 'info',
-                text: 'Periode 2026-12 resmi dikunci (CLOSED). Laporan SAK EMKM telah final.',
+                text: 'Periode 2026-12 resmi ditutup (CLOSED). Laporan Laba Rugi dan Neraca telah final.',
             });
         } catch (err) {
             setBanner({
@@ -339,10 +336,10 @@ export default function Welcome({ laravelVersion }: WelcomeProps) {
 
     return (
         <>
-            <Head title="ArthaSarva | Rekonsiliasi Agen & Buku Besar SAK EMKM" />
+            <Head title="ArthaSarva | Asisten Rekonsiliasi & Jurnal Akuntansi" />
 
             <div className="min-h-dvh bg-(--bg) text-(--ink)">
-                {/* Compact Sticky Monochrome Pixel Header */}
+                {/* Clean Header for Accountants */}
                 <header className="sticky top-0 z-30 border-b-2 border-(--border-ui) bg-(--bg)/95">
                     <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-3 px-4 py-3 sm:px-6">
                         <div className="flex w-full min-w-0 items-center gap-3 sm:w-auto sm:flex-1">
@@ -357,43 +354,19 @@ export default function Welcome({ laravelVersion }: WelcomeProps) {
                                     ArthaSarva
                                 </div>
                                 <div className="font-mono text-[11px] leading-snug wrap-break-word text-(--muted)">
-                                    {bootstrap?.name ?? 'Toko Kue & Kopi Nusantara'} |{' '}
-                                    {activePeriod?.periodCode ?? '2026-12'} | {workspaceId.slice(0, 8)}
+                                    {bootstrap?.name ?? 'Toko Kue & Kopi Nusantara'} | Periode{' '}
+                                    {activePeriod?.periodCode ?? '2026-12'}
                                 </div>
                             </div>
                         </div>
 
-                        <nav aria-label="Navigasi bab utama" className="hidden items-center gap-2 lg:flex">
-                            <button
-                                type="button"
-                                onClick={() => jumpToSection('dokumen')}
-                                className="pixel-btn pixel-btn-secondary px-3 py-2 font-mono text-xs"
-                            >
-                                01 Dokumen ({documents.length})
-                            </button>
-                            <button
-                                type="button"
-                                onClick={() => jumpToSection('persetujuan')}
-                                className="pixel-btn pixel-btn-secondary px-3 py-2 font-mono text-xs"
-                            >
-                                02 Antrean HITL ({pendingCount})
-                            </button>
-                            <button
-                                type="button"
-                                onClick={() => jumpToSection('laporan')}
-                                className="pixel-btn pixel-btn-secondary px-3 py-2 font-mono text-xs"
-                            >
-                                03 SAK EMKM ({activePeriod?.status ?? 'OPEN'})
-                            </button>
-                        </nav>
-
                         <div className="flex flex-wrap items-center gap-2">
                             <button
                                 type="button"
-                                onClick={() => setViewMode((m) => (m === 'plain' ? 'accountant' : 'plain'))}
+                                onClick={() => setShowTechnicalModal(true)}
                                 className="pixel-btn pixel-btn-secondary px-3 py-2 text-xs"
                             >
-                                Mode: {viewMode === 'plain' ? 'Pemilik UMKM' : 'Akuntan'}
+                                Log Proses AI
                             </button>
 
                             <button
@@ -411,133 +384,103 @@ export default function Welcome({ laravelVersion }: WelcomeProps) {
                                 className="pixel-btn pixel-btn-secondary px-3 py-2 text-xs"
                             >
                                 <PixelResetIcon className="h-3.5 w-3.5" />
-                                {resetting ? 'Mereset...' : 'Reset Demo'}
+                                {resetting ? 'Mereset...' : 'Mulai Ulang Demo'}
                             </button>
                         </div>
                     </div>
+
+                    {/* Always-Visible 3-Step Accounting Cycle Stepper */}
+                    <div className="border-t border-(--border-subtle) bg-(--surface)">
+                        <nav
+                            aria-label="Tahapan siklus akuntansi"
+                            className="mx-auto grid max-w-7xl grid-cols-1 gap-2 px-4 py-2.5 sm:grid-cols-3 sm:px-6"
+                        >
+                            <button
+                                type="button"
+                                onClick={() => setActiveStep(1)}
+                                className={`flex min-h-[52px] items-center justify-between gap-2 border-2 px-3 py-2 text-left transition-colors ${
+                                    activeStep === 1
+                                        ? 'border-(--border-strong) bg-(--surface-alt) shadow-[3px_3px_0_var(--shadow-hard)]'
+                                        : 'border-(--border-ui) bg-(--bg) hover:bg-(--surface-alt)'
+                                }`}
+                            >
+                                <div className="flex items-center gap-2.5">
+                                    <span className="pixel-tile-savings flex h-7 w-7 shrink-0 items-center justify-center border font-mono text-xs font-bold">
+                                        1
+                                    </span>
+                                    <div>
+                                        <div className="font-display text-xs font-bold text-(--ink)">
+                                            Berkas & Rekonsiliasi AI
+                                        </div>
+                                        <div className="font-mono text-[11px] text-(--muted)">
+                                            {documents.length} dokumen masuk
+                                        </div>
+                                    </div>
+                                </div>
+                            </button>
+
+                            <button
+                                type="button"
+                                onClick={() => setActiveStep(2)}
+                                className={`flex min-h-[52px] items-center justify-between gap-2 border-2 px-3 py-2 text-left transition-colors ${
+                                    activeStep === 2
+                                        ? 'border-(--border-strong) bg-(--surface-alt) shadow-[3px_3px_0_var(--shadow-hard)]'
+                                        : 'border-(--border-ui) bg-(--bg) hover:bg-(--surface-alt)'
+                                }`}
+                            >
+                                <div className="flex items-center gap-2.5">
+                                    <span className="pixel-tile-assets flex h-7 w-7 shrink-0 items-center justify-center border font-mono text-xs font-bold">
+                                        2
+                                    </span>
+                                    <div>
+                                        <div className="font-display text-xs font-bold text-(--ink)">
+                                            Periksa & Setujui Jurnal
+                                        </div>
+                                        <div className="font-mono text-[11px] text-(--muted)">
+                                            {pendingCount > 0
+                                                ? `${pendingCount} draft menunggu Anda`
+                                                : proposals.length > 0
+                                                  ? `${proposals.length} draft selesai`
+                                                  : 'Belum ada draft'}
+                                        </div>
+                                    </div>
+                                </div>
+                                {pendingCount > 0 && (
+                                    <span className="pixel-tile-assets border px-2 py-0.5 font-mono text-[11px] font-bold">
+                                        {pendingCount}
+                                    </span>
+                                )}
+                            </button>
+
+                            <button
+                                type="button"
+                                onClick={() => setActiveStep(3)}
+                                className={`flex min-h-[52px] items-center justify-between gap-2 border-2 px-3 py-2 text-left transition-colors ${
+                                    activeStep === 3
+                                        ? 'border-(--border-strong) bg-(--surface-alt) shadow-[3px_3px_0_var(--shadow-hard)]'
+                                        : 'border-(--border-ui) bg-(--bg) hover:bg-(--surface-alt)'
+                                }`}
+                            >
+                                <div className="flex items-center gap-2.5">
+                                    <span className="pixel-tile-income flex h-7 w-7 shrink-0 items-center justify-center border font-mono text-xs font-bold">
+                                        3
+                                    </span>
+                                    <div>
+                                        <div className="font-display text-xs font-bold text-(--ink)">
+                                            Laporan & Tutup Buku
+                                        </div>
+                                        <div className="font-mono text-[11px] text-(--muted)">
+                                            {sakReport?.isBalanced ? 'Neraca Seimbang' : 'Cek Neraca'} |{' '}
+                                            {activePeriod?.status ?? 'OPEN'}
+                                        </div>
+                                    </div>
+                                </div>
+                            </button>
+                        </nav>
+                    </div>
                 </header>
 
-                {/* Above-the-Fold Split Command Workbench */}
-                <section className="pixel-grid-bg border-b-2 border-(--border-ui) px-4 py-8 sm:px-6 lg:py-10">
-                    <div className="mx-auto grid max-w-7xl grid-cols-1 gap-8 lg:grid-cols-12 lg:items-start">
-                        {/* Left Column: Pixel Editorial Title, Custom Goal, Optional BYOK & Primary CTA */}
-                        <div className="flex min-w-0 flex-col gap-5 lg:col-span-5">
-                            <div className="flex flex-wrap items-center gap-2 font-mono text-xs">
-                                <span className="pixel-tile-assets border-2 px-2.5 py-1 font-bold">
-                                    HUMAN-IN-THE-LOOP BOOKKEEPING
-                                </span>
-                                <span className="border border-(--border-ui) bg-(--surface) px-2.5 py-1 text-(--muted)">
-                                    {runsCount} EKSEKUSI AGEN
-                                </span>
-                            </div>
-
-                            <div>
-                                <h1 className="pixel-slab text-xl sm:text-2xl">
-                                    Rekonsiliasi & Tutup Buku UMKM SAK EMKM
-                                </h1>
-                                <p className="mt-4 text-sm leading-relaxed text-(--ink)">
-                                    Agen OCR mengekstrak bukti belanja ke angka IDR bulat, mendeteksi duplikasi SHA-256
-                                    serta transposisi digit, lalu menahan setiap rancangan jurnal di gerbang persetujuan
-                                    manusia sebelum masuk ke buku besar append-only.
-                                </p>
-                            </div>
-
-                            {/* Custom Agent Goal + Presets */}
-                            <div className="pixel-panel-strong flex flex-col gap-3 p-4">
-                                <label htmlFor="agent-goal-input" className="font-mono text-xs font-bold text-(--ink)">
-                                    INSTRUKSI AGEN (DEKOMPOSISI TUGAS)
-                                </label>
-                                <textarea
-                                    id="agent-goal-input"
-                                    rows={3}
-                                    value={agentGoal}
-                                    onChange={(e) => setAgentGoal(e.target.value)}
-                                    className="w-full border-2 border-(--border-ui) bg-(--bg) px-3 py-2 text-sm leading-snug text-(--ink)"
-                                    placeholder="Tulis instruksi pemeriksaan dokumen untuk periode 2026-12..."
-                                />
-                                <div className="flex flex-wrap gap-1.5">
-                                    {GOAL_PRESETS.map((preset) => (
-                                        <button
-                                            key={preset.label}
-                                            type="button"
-                                            onClick={() => setAgentGoal(preset.value)}
-                                            className="min-h-[36px] border border-(--border-ui) bg-(--bg) px-2.5 py-1 text-left font-mono text-[11px] font-medium whitespace-normal text-(--ink) hover:border-(--border-strong) hover:bg-(--slab-bg) hover:text-(--slab-ink)"
-                                        >
-                                            {preset.label}
-                                        </button>
-                                    ))}
-                                </div>
-
-                                {/* Optional BYOK API Key (Session-Only, Never Stored in DB) */}
-                                <div className="border-t border-(--border-subtle) pt-3">
-                                    <button
-                                        type="button"
-                                        onClick={() => setShowByokPanel((prev) => !prev)}
-                                        className="font-mono text-xs font-bold text-(--muted) underline underline-offset-4 hover:text-(--ink)"
-                                    >
-                                        {showByokPanel
-                                            ? 'Tutup Kunci API Opsional (BYOK)'
-                                            : 'Atur Kunci API Sendiri (Opsional / BYOK)'}
-                                    </button>
-                                    {showByokPanel && (
-                                        <div className="mt-2.5 flex flex-col gap-2">
-                                            <label
-                                                htmlFor="byok-key-input"
-                                                className="font-mono text-[11px] text-(--muted)"
-                                            >
-                                                Header X-LLM-API-Key (tersimpan hanya di sessionStorage browser, tidak
-                                                disimpan ke database). Kosongkan untuk memakai cache SHA-256 & fallback
-                                                server.
-                                            </label>
-                                            <input
-                                                id="byok-key-input"
-                                                type="password"
-                                                autoComplete="off"
-                                                value={byokKey}
-                                                onChange={(e) => {
-                                                    setByokKey(e.target.value);
-                                                    saveSessionLlmKey(e.target.value);
-                                                }}
-                                                placeholder="AIza... atau sk-..."
-                                                className="min-h-[40px] w-full border-2 border-(--border-ui) bg-(--bg) px-3 py-1.5 font-mono text-xs text-(--ink)"
-                                            />
-                                        </div>
-                                    )}
-                                </div>
-
-                                <div className="flex flex-wrap items-center gap-3 pt-1">
-                                    <button
-                                        type="button"
-                                        disabled={startingRun || loadingWorkspace}
-                                        onClick={handleStartReconciliation}
-                                        className="pixel-btn pixel-btn-primary w-full sm:w-auto"
-                                    >
-                                        <PixelPlayIcon className="h-4 w-4" />
-                                        {startingRun ? 'Memulai Pipeline Agen...' : 'Jalankan Rekonsiliasi Agen'}
-                                    </button>
-                                    <button
-                                        type="button"
-                                        onClick={() => jumpToSection('persetujuan')}
-                                        className="pixel-btn pixel-btn-secondary w-full sm:w-auto"
-                                    >
-                                        Lihat Antrean HITL ({pendingCount})
-                                    </button>
-                                </div>
-                            </div>
-                        </div>
-
-                        {/* Right Column: Always-Visible Durable Workflow Pipeline Rail */}
-                        <div className="min-w-0 lg:col-span-7">
-                            <AgentPipelineRail
-                                runDetail={activeRunDetail}
-                                pendingCount={pendingCount}
-                                onJumpToApprovals={() => jumpToSection('persetujuan')}
-                            />
-                        </div>
-                    </div>
-                </section>
-
-                <main className="mx-auto flex max-w-7xl flex-col gap-10 px-4 py-8 sm:px-6">
+                <main className="mx-auto flex max-w-7xl flex-col gap-6 px-4 py-6 sm:px-6">
                     {/* Feedback / Error Banner */}
                     {(banner || workspaceError) && (
                         <div
@@ -560,101 +503,210 @@ export default function Welcome({ laravelVersion }: WelcomeProps) {
                         </div>
                     )}
 
-                    {/* Chapter 01: Documents & Bank Statements */}
-                    <section id="dokumen" className="scroll-mt-24">
-                        <div className="pixel-checker mb-6" aria-hidden="true" />
-                        <div className="mb-5 flex flex-wrap items-center gap-4">
-                            <span className="pixel-chapter-num pixel-tile-savings" aria-hidden="true">
-                                01
-                            </span>
-                            <div>
-                                <div className="font-mono text-xs font-bold text-(--muted)">
-                                    BAB 01 / INPUT BUKTI TRANSAKSI
+                    {/* STEP 1: Upload Documents & Run AI Reconciliation */}
+                    {activeStep === 1 && (
+                        <section className="flex flex-col gap-5">
+                            <div className="pixel-grid-bg pixel-panel-strong flex flex-col justify-between gap-4 p-5 lg:flex-row lg:items-center">
+                                <div className="flex max-w-2xl flex-col gap-1.5">
+                                    <div className="inline-block w-fit pixel-tile-assets border px-2 py-0.5 font-mono text-[11px] font-bold">
+                                        LANGKAH 1 DARI 3
+                                    </div>
+                                    <h1 className="font-display text-xl font-bold text-(--ink) sm:text-2xl">
+                                        Cocokkan Foto Nota & Mutasi Bank dengan AI
+                                    </h1>
+                                    <p className="text-sm leading-relaxed text-(--muted)">
+                                        Kami sudah menyiapkan 4 nota belanja dan 1 file mutasi rekening contoh di bawah.
+                                        Anda bisa langsung menekan tombol biru untuk melihat AI mencari selisih dan
+                                        membuat draft jurnal, atau unggah berkas Anda sendiri.
+                                    </p>
                                 </div>
-                                <h2 className="font-display text-xl font-bold text-(--ink)">
-                                    Kotak Masuk Dokumen & Mutasi Bank
-                                </h2>
-                            </div>
-                        </div>
 
-                        <DocumentInbox
-                            workspaceId={workspaceId}
-                            documents={documents}
-                            loading={loadingWorkspace}
-                            error={workspaceError}
-                            uploading={uploading}
-                            onRetry={initializeWorkspace}
-                            onUploadFiles={handleUploadFiles}
-                        />
-                    </section>
-
-                    {/* Chapter 02: Split-Screen HITL Approval Queue */}
-                    <section id="persetujuan" className="scroll-mt-24">
-                        <div className="pixel-checker mb-6" aria-hidden="true" />
-                        <div className="mb-5 flex flex-wrap items-center gap-4">
-                            <span className="pixel-chapter-num pixel-tile-assets" aria-hidden="true">
-                                02
-                            </span>
-                            <div>
-                                <div className="font-mono text-xs font-bold text-(--muted)">
-                                    BAB 02 / GERBANG HUMAN-IN-THE-LOOP (GATE 1)
+                                <div className="flex flex-col gap-2 sm:flex-row lg:shrink-0">
+                                    <button
+                                        type="button"
+                                        disabled={startingRun || loadingWorkspace}
+                                        onClick={handleStartReconciliation}
+                                        className="pixel-btn pixel-btn-primary"
+                                    >
+                                        <PixelPlayIcon className="h-4 w-4" />
+                                        {startingRun ? 'Sedang Memeriksa...' : 'Jalankan Rekonsiliasi AI'}
+                                    </button>
+                                    {proposals.length > 0 && (
+                                        <button
+                                            type="button"
+                                            onClick={() => setActiveStep(2)}
+                                            className="pixel-btn pixel-btn-secondary"
+                                        >
+                                            Lanjut ke Langkah 2 ({pendingCount})
+                                        </button>
+                                    )}
                                 </div>
-                                <h2 className="font-display text-xl font-bold text-(--ink)">
-                                    Antrean Persetujuan Usulan Jurnal
-                                </h2>
                             </div>
-                        </div>
 
-                        <ProposalQueue
-                            workspaceId={workspaceId}
-                            proposals={proposals}
-                            auditLogs={auditLogs}
-                            accounts={sakReport?.accounts ?? []}
-                            viewMode={viewMode}
-                            loading={loadingWorkspace}
-                            error={workspaceError}
-                            submittingId={submittingProposalId}
-                            onRetry={initializeWorkspace}
-                            onDecide={handleDecideProposal}
-                        />
-                    </section>
+                            <ReconcileProgressStrip
+                                runDetail={activeRunDetail}
+                                pendingCount={pendingCount}
+                                onJumpToApprovals={() => setActiveStep(2)}
+                            />
 
-                    {/* Chapter 03: Period Close & 3-Component SAK EMKM */}
-                    <section id="laporan" className="scroll-mt-24">
-                        <div className="pixel-checker mb-6" aria-hidden="true" />
-                        <div className="mb-5 flex flex-wrap items-center gap-4">
-                            <span className="pixel-chapter-num pixel-tile-income" aria-hidden="true">
-                                03
-                            </span>
-                            <div>
-                                <div className="font-mono text-xs font-bold text-(--muted)">
-                                    BAB 03 / PENYAJIAN STANDAR IAI (GATE 2)
+                            <DocumentInbox
+                                workspaceId={workspaceId}
+                                documents={documents}
+                                loading={loadingWorkspace}
+                                error={workspaceError}
+                                uploading={uploading}
+                                onRetry={initializeWorkspace}
+                                onUploadFiles={handleUploadFiles}
+                            />
+
+                            {/* Optional Collapsed AI Settings */}
+                            <div className="pixel-panel p-4">
+                                <button
+                                    type="button"
+                                    onClick={() => setShowAdvancedAi((prev) => !prev)}
+                                    className="font-mono text-xs font-bold text-(--muted) underline underline-offset-4 hover:text-(--ink)"
+                                >
+                                    {showAdvancedAi
+                                        ? 'Tutup Pengaturan Instruksi AI & API Key Opsional'
+                                        : 'Pengaturan Lanjutan: Ubah Instruksi AI atau Masukkan API Key Sendiri (Opsional)'}
+                                </button>
+                                {showAdvancedAi && (
+                                    <div className="mt-4 grid grid-cols-1 gap-4 md:grid-cols-2">
+                                        <div className="flex flex-col gap-1.5">
+                                            <label
+                                                htmlFor="agent-goal-input"
+                                                className="font-mono text-xs font-bold text-(--ink)"
+                                            >
+                                                Catatan Fokus Pemeriksaan AI
+                                            </label>
+                                            <textarea
+                                                id="agent-goal-input"
+                                                rows={3}
+                                                value={agentGoal}
+                                                onChange={(e) => setAgentGoal(e.target.value)}
+                                                className="w-full border-2 border-(--border-ui) bg-(--bg) px-3 py-2 text-sm leading-snug text-(--ink)"
+                                            />
+                                        </div>
+                                        <div className="flex flex-col gap-1.5">
+                                            <label
+                                                htmlFor="byok-key-input"
+                                                className="font-mono text-xs font-bold text-(--ink)"
+                                            >
+                                                API Key Gemini / OpenAI Sendiri (Opsional / Session Browser)
+                                            </label>
+                                            <input
+                                                id="byok-key-input"
+                                                type="password"
+                                                autoComplete="off"
+                                                value={byokKey}
+                                                onChange={(e) => {
+                                                    setByokKey(e.target.value);
+                                                    saveSessionLlmKey(e.target.value);
+                                                }}
+                                                placeholder="Kosongkan untuk memakai cache & kuota bawaan server"
+                                                className="min-h-[44px] w-full border-2 border-(--border-ui) bg-(--bg) px-3 py-2 font-mono text-xs text-(--ink)"
+                                            />
+                                        </div>
+                                    </div>
+                                )}
+                            </div>
+                        </section>
+                    )}
+
+                    {/* STEP 2: Accountant Review & Approval Gate */}
+                    {activeStep === 2 && (
+                        <section className="flex flex-col gap-5">
+                            <div className="pixel-panel-strong flex flex-wrap items-center justify-between gap-3 p-4">
+                                <div>
+                                    <div className="inline-block pixel-tile-assets border px-2 py-0.5 font-mono text-[11px] font-bold">
+                                        LANGKAH 2 DARI 3
+                                    </div>
+                                    <h1 className="mt-1 font-display text-xl font-bold text-(--ink)">
+                                        Periksa & Setujui Draft Jurnal Buatan AI
+                                    </h1>
+                                    <p className="text-sm text-(--muted)">
+                                        Pilih satu baris draft di sebelah kiri, cocokkan dengan foto nota & mutasi bank
+                                        di kanan, koreksi akun/nominal bila perlu, lalu klik Setujui atau Tolak. Tidak
+                                        ada data yang masuk buku besar tanpa persetujuan Anda.
+                                    </p>
                                 </div>
-                                <h2 className="font-display text-xl font-bold text-(--ink)">
-                                    Tutup Buku & Laporan Keuangan SAK EMKM
-                                </h2>
+                                <button
+                                    type="button"
+                                    onClick={() => setActiveStep(3)}
+                                    className="pixel-btn pixel-btn-secondary shrink-0 text-xs"
+                                >
+                                    Lihat Laporan Sementara (Langkah 3)
+                                </button>
                             </div>
-                        </div>
 
-                        <SakEmkmReports
-                            period={activePeriod}
-                            report={sakReport}
-                            loading={loadingWorkspace}
-                            error={workspaceError}
-                            closing={closingPeriod}
-                            onRetry={initializeWorkspace}
-                            onClosePeriod={handleClosePeriod}
-                        />
-                    </section>
+                            <ProposalQueue
+                                workspaceId={workspaceId}
+                                proposals={proposals}
+                                accounts={sakReport?.accounts ?? []}
+                                loading={loadingWorkspace}
+                                error={workspaceError}
+                                submittingId={submittingProposalId}
+                                onRetry={initializeWorkspace}
+                                onJumpToDocuments={() => setActiveStep(1)}
+                                onJumpToReports={() => setActiveStep(3)}
+                                onDecide={handleDecideProposal}
+                            />
+                        </section>
+                    )}
+
+                    {/* STEP 3: Financial Statements, General Ledger & Close Period */}
+                    {activeStep === 3 && (
+                        <section className="flex flex-col gap-5">
+                            <div className="pixel-panel-strong flex flex-wrap items-center justify-between gap-3 p-4">
+                                <div>
+                                    <div className="inline-block pixel-tile-income border px-2 py-0.5 font-mono text-[11px] font-bold">
+                                        LANGKAH 3 DARI 3
+                                    </div>
+                                    <h1 className="mt-1 font-display text-xl font-bold text-(--ink)">
+                                        Laporan Laba Rugi, Neraca & Tutup Buku
+                                    </h1>
+                                    <p className="text-sm text-(--muted)">
+                                        Verifikasi keseimbangan Aset == Liabilitas + Ekuitas, cek seluruh jurnal umum
+                                        terbuku, lalu kunci periode akuntansi agar tidak berubah lagi.
+                                    </p>
+                                </div>
+                                <button
+                                    type="button"
+                                    onClick={() => setActiveStep(2)}
+                                    className="pixel-btn pixel-btn-secondary shrink-0 text-xs"
+                                >
+                                    Kembali ke Langkah 2 ({pendingCount})
+                                </button>
+                            </div>
+
+                            <SakEmkmReports
+                                period={activePeriod}
+                                report={sakReport}
+                                auditLogs={auditLogs}
+                                loading={loadingWorkspace}
+                                error={workspaceError}
+                                closing={closingPeriod}
+                                onRetry={initializeWorkspace}
+                                onJumpToApprovals={() => setActiveStep(2)}
+                                onClosePeriod={handleClosePeriod}
+                            />
+                        </section>
+                    )}
                 </main>
 
                 <footer className="mt-10 border-t-2 border-(--border-ui) bg-(--surface) px-4 py-5 sm:px-6">
                     <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-3 font-mono text-xs text-(--muted)">
-                        <span>ArthaSarva | Data Sintetis UMKM & Standar SAK EMKM IAI</span>
+                        <span>ArthaSarva | Asisten Akuntansi & Rekonsiliasi SAK EMKM</span>
                         <span>Laravel Rust v{laravelVersion} + PostgreSQL</span>
                     </div>
                 </footer>
             </div>
+
+            <AgentTechnicalModal
+                open={showTechnicalModal}
+                runDetail={activeRunDetail}
+                onClose={() => setShowTechnicalModal(false)}
+            />
         </>
     );
 }

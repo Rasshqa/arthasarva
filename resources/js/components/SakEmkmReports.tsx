@@ -1,26 +1,45 @@
 import { useEffect, useState } from 'react';
 
 import { formatIdr } from '../lib/api';
-import type { PeriodSummary, SakEmkmData } from '../types/arthasarva';
+import type { AuditLogItem, PeriodSummary, SakEmkmData } from '../types/arthasarva';
 import { PixelCheckIcon, PixelLockIcon } from './PixelIcons';
 
 interface SakEmkmReportsProps {
     period: PeriodSummary | null;
     report: SakEmkmData | null;
+    auditLogs: AuditLogItem[];
     loading: boolean;
     error: string | null;
     closing: boolean;
     onRetry: () => void;
+    onJumpToApprovals?: () => void;
     onClosePeriod: (periodId: string) => Promise<void>;
+}
+
+function auditActionLabel(action: AuditLogItem['action']): string {
+    switch (action) {
+        case 'APPROVE_PROPOSAL':
+            return 'Setujui Draft Jurnal';
+        case 'EDIT_PROPOSAL':
+            return 'Edit & Setujui Draft';
+        case 'REJECT_PROPOSAL':
+            return 'Tolak Draft Jurnal';
+        case 'CLOSE_PERIOD':
+            return 'Kunci Tutup Buku Periode';
+        default:
+            return action;
+    }
 }
 
 export function SakEmkmReports({
     period,
     report,
+    auditLogs,
     loading,
     error,
     closing,
     onRetry,
+    onJumpToApprovals,
     onClosePeriod,
 }: SakEmkmReportsProps) {
     const [showCloseModal, setShowCloseModal] = useState(false);
@@ -106,7 +125,16 @@ export function SakEmkmReports({
                     </p>
                 </div>
 
-                <div>
+                <div className="flex flex-wrap items-center gap-2">
+                    {period.status !== 'CLOSED' && period.pendingProposalsCount > 0 && onJumpToApprovals && (
+                        <button
+                            type="button"
+                            onClick={onJumpToApprovals}
+                            className="pixel-btn pixel-btn-assets text-xs"
+                        >
+                            Periksa {period.pendingProposalsCount} Draft Tertunda
+                        </button>
+                    )}
                     <button
                         type="button"
                         disabled={!canClose || closing}
@@ -117,7 +145,7 @@ export function SakEmkmReports({
                         className="pixel-btn pixel-btn-primary"
                     >
                         <PixelLockIcon className="h-4 w-4" />
-                        {period.status === 'CLOSED' ? 'Periode Terkunci (CLOSED)' : 'Tutup Buku Periode (HITL Gate 2)'}
+                        {period.status === 'CLOSED' ? 'Periode Terkunci (CLOSED)' : 'Tutup Buku Periode'}
                     </button>
                 </div>
             </div>
@@ -298,14 +326,14 @@ export function SakEmkmReports({
             {/* Posted General Ledger */}
             <section className="pixel-panel p-5">
                 <h3 className="mb-3 border-b-2 border-(--border-ui) pb-2 font-display text-base font-bold text-(--ink)">
-                    BUKU BESAR TERBUKU (APPEND-ONLY JOURNAL ENTRIES)
+                    BUKU BESAR TERBUKU (JURNAL UMUM FINAL)
                 </h3>
                 <div className="overflow-x-auto">
                     <table className="w-full min-w-[540px] border-collapse text-left text-sm">
                         <thead>
                             <tr className="border-b border-(--border-ui) font-mono text-xs text-(--muted)">
                                 <th className="py-2 pr-3">TANGGAL</th>
-                                <th className="py-2 pr-3">MEMO</th>
+                                <th className="py-2 pr-3">KETERANGAN / MEMO</th>
                                 <th className="py-2 pr-3 text-right">DEBIT (IDR)</th>
                                 <th className="py-2 text-right">KREDIT (IDR)</th>
                             </tr>
@@ -326,6 +354,44 @@ export function SakEmkmReports({
                         </tbody>
                     </table>
                 </div>
+            </section>
+
+            {/* Accountant Decision & Audit Trail */}
+            <section className="pixel-panel p-5">
+                <div className="mb-3 flex flex-wrap items-center justify-between gap-2 border-b-2 border-(--border-ui) pb-2">
+                    <h3 className="font-display text-base font-bold text-(--ink)">
+                        RIWAYAT KEPUTUSAN AKUNTAN (JEJAK AUDIT)
+                    </h3>
+                    <span className="font-mono text-xs text-(--muted)">{auditLogs.length} CATATAN PERMANEN</span>
+                </div>
+                {auditLogs.length === 0 ? (
+                    <p className="text-sm text-(--muted)">
+                        Belum ada keputusan persetujuan jurnal atau tutup buku yang tercatat pada periode ini.
+                    </p>
+                ) : (
+                    <div className="overflow-x-auto">
+                        <table className="w-full min-w-[460px] border-collapse text-left font-mono text-xs">
+                            <thead>
+                                <tr className="border-b border-(--border-ui) text-(--muted)">
+                                    <th className="py-2 pr-3">KEPUTUSAN</th>
+                                    <th className="py-2 pr-3">DOKUMEN / PERIODE</th>
+                                    <th className="py-2">WAKTU TERCATAT</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                {auditLogs.map((log) => (
+                                    <tr key={log.id} className="border-b border-(--border-subtle) text-(--ink)">
+                                        <td className="py-2 pr-3 font-bold">{auditActionLabel(log.action)}</td>
+                                        <td className="py-2 pr-3">
+                                            {log.entityType} ({log.entityId.slice(0, 8)})
+                                        </td>
+                                        <td className="py-2 text-(--muted)">{log.createdAt}</td>
+                                    </tr>
+                                ))}
+                            </tbody>
+                        </table>
+                    </div>
+                )}
             </section>
 
             {/* HITL Gate #2 Modal */}
